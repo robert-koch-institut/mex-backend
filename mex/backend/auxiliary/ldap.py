@@ -19,8 +19,8 @@ from mex.backend.auxiliary.models import (
     LDAPFunctionalAccountLookup,
     LDAPPersonLookup,
 )
+from mex.backend.ldap.connector import LDAPConnector
 from mex.backend.security import has_read_access
-from mex.common.ldap.connector import LDAPConnector
 from mex.common.ldap.transform import (
     transform_any_ldap_actor_to_extracted_persons_or_contact_points,
     transform_ldap_functional_account_to_extracted_contact_point,
