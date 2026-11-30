@@ -10,6 +10,7 @@ from starlette.testclient import TestClient
 from mex.backend.security import (
     HTTP_BASIC_AUTH,
     X_API_KEY,
+    has_admin_access,
     has_read_access,
     has_write_access,
     is_ldap_authenticated,
@@ -84,7 +85,17 @@ def test_present_http_basic_auth_returns_200() -> None:
     assert response.json() == {"status": "ok"}
 
 
+def test_has_admin_access_with_api_key() -> None:
+    has_admin_access("admin_key")
+
+    for key in ("write_key", "read_key", "moop"):
+        with pytest.raises(HTTPException) as error:
+            has_admin_access(key)
+        assert "Unauthorized API Key" in error.value.detail
+
+
 def test_has_write_access_with_api_key() -> None:
+    has_write_access("admin_key")
     has_write_access("write_key")
 
     with pytest.raises(HTTPException) as error:
@@ -97,6 +108,7 @@ def test_has_write_access_with_api_key() -> None:
 
 
 def test_has_read_access_with_api_key() -> None:
+    has_read_access("admin_key")
     has_read_access("write_key")
     has_read_access("read_key")
 

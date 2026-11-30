@@ -20,6 +20,7 @@ from mex.backend.preview.main import router as preview_router
 from mex.backend.publishable_merged.main import router as publishable_merged_router
 from mex.backend.rules.main import router as rules_router
 from mex.backend.settings import BackendSettings
+from mex.backend.system.main import flush_graph_database
 from mex.backend.system.main import router as system_router
 from mex.backend.testing.ldap import router as ldap_login_router
 from mex.backend.testing.system import router as testing_system_router
@@ -42,6 +43,14 @@ app = FastAPI(
     version="v0",
     redoc_url=None,
 )
+# the testing backend replaces the admin-only flush endpoint with its own
+system_router_without_flush = APIRouter(
+    routes=[
+        route
+        for route in system_router.routes
+        if getattr(route, "endpoint", None) is not flush_graph_database
+    ]
+)
 router = APIRouter(prefix="/v0")
 router.include_router(extracted_router)
 router.include_router(identity_router)
@@ -54,7 +63,7 @@ router.include_router(rules_router)
 router.include_router(wikidata_router)
 router.include_router(ldap_login_router)
 
-router.include_router(system_router)
+router.include_router(system_router_without_flush)
 router.include_router(testing_system_router)
 
 app.include_router(router)

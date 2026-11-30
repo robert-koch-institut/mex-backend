@@ -23,7 +23,6 @@ from mex.backend.graph.query import Query
 from mex.backend.models import ReferenceFilter
 from mex.backend.settings import BackendSettings
 from mex.backend.types import MergedType, ReferenceFieldName
-from mex.common.exceptions import MExError
 from mex.common.merged.main import create_merged_item
 from mex.common.models import (
     EXTRACTED_MODEL_CLASSES_BY_NAME,
@@ -2707,24 +2706,11 @@ def test_mocked_graph_delete_rule_set(mocked_graph: MockedGraph) -> None:
 def test_connector_flush(monkeypatch: MonkeyPatch, settings: BackendSettings) -> None:
     assert len(get_graph()) >= 10
 
-    monkeypatch.setattr(settings, "debug", True)
+    monkeypatch.setattr(settings, "debug", False)
     graph = GraphConnector.get()
     graph.flush()
 
     assert len(get_graph()) == 0
-
-
-@pytest.mark.integration
-def test_connector_flush_fails(
-    monkeypatch: MonkeyPatch, settings: BackendSettings
-) -> None:
-    monkeypatch.setattr(settings, "debug", False)
-    graph = GraphConnector.get()
-
-    with pytest.raises(
-        MExError, match="database flush was attempted outside of debug mode"
-    ):
-        graph.flush()
 
 
 def test_get_graph_status(mocked_graph: MockedGraph) -> None:

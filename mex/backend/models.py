@@ -10,10 +10,15 @@ from mex.common.types import Identifier
 
 
 class APIKeyDatabase(BaseModel):
-    """A lookup from access level to list of allowed APIKeys."""
+    """A lookup from access level to list of allowed APIKeys.
+
+    Access levels are hierarchical: `admin` keys may also write, `write` keys may also
+    read. `admin` is only needed for destructive maintenance, like flushing the graph.
+    """
 
     read: list[APIKey] = []
     write: list[APIKey] = []
+    admin: list[APIKey] = []
 
 
 class ReferenceFilter(BaseModel):
