@@ -9,7 +9,12 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
+- `MergedPrimarySource` added to the default `MEX_BACKEND_NON_MERGEABLE_TYPES`
+
 ### Changes
+
+- require at least mex-common 3.8 because we need the tombstone validation logic
+- move `merge_search_result_item` from `.merged.helpers` to `.merged.transform`
 
 ### Deprecated
 
@@ -24,14 +29,13 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 ### Added
 
 - setting `MEX_BACKEND_CORS_ALLOWED_ORIGINS` for browser origins allowed via CORS
-- `MergedPrimarySource` added to the default `MEX_BACKEND_NON_MERGEABLE_TYPES`
-- `POST /ldap/_search` to look up LDAP persons by attribute values or LDAP functional accounts by mail, with the lookup criteria in the request body in order to avoid logging them
+- `POST /ldap/_search` to look up LDAP persons by attribute values or LDAP functional
+  accounts by mail, with the lookup criteria in the request body in order to avoid
+  logging them
 
 ### Changes
 
 - new template https://github.com/robert-koch-institut/mex-template/releases/tag/2.1.0
-- require at least mex-common 3.8 because we need the tombstone validation logic
-- move `merge_search_result_item` from `.merged.helpers` to `.merged.transform`
 
 ### Deprecated
 
@@ -103,7 +107,8 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
-- migration logic to reset preventive rules for "switched-off" merged items with workflow rule
+- migration logic to reset preventive rules for "switched-off" merged items with
+  workflow rule
 
 ## [4.5.0] - 2026-09-16
 
