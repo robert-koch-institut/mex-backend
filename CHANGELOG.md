@@ -9,7 +9,6 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
-- setting `MEX_BACKEND_CORS_ALLOWED_ORIGINS` for browser origins allowed via CORS
 - new endpoint `POST /v0/rule-item/_suggest` that ranks likely vocabulary values for a
   partially filled draft item, for data entry forms like the editor's fasttrack mode
 - new console script `backend-suggestion-eval` that evaluates those suggestions by
@@ -25,14 +24,33 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 - `GraphConnector.commit` accepts an optional `timeout`, so queries served on a request
   path can no longer hold a pooled connection for the whole session timeout
-- new template https://github.com/robert-koch-institut/mex-template/releases/tag/2.1.0
+
 ### Deprecated
 
+### Removed
+
+### Fixed
+
+### Security
+
+## [4.9.0] - 2026-11-30
+
+### Added
+
+- setting `MEX_BACKEND_CORS_ALLOWED_ORIGINS` for browser origins allowed via CORS
+- `POST /ldap/_search` to look up LDAP persons by attribute values or LDAP functional accounts by mail, with the lookup criteria in the request body in order to avoid logging them
+
+### Changes
+
+- new template https://github.com/robert-koch-institut/mex-template/releases/tag/2.1.0
 ### Removed
 
 - disable unused redoc api documentation, swagger ui at `/docs` stays
 
 ### Fixed
+
+- `GET /ldap` returned a 500 when `offset` was at or past the last result, now it
+  returns an empty page with the correct `total`
 
 ### Security
 
