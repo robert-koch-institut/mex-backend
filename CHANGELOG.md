@@ -9,16 +9,29 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
+### Changes
+
+- use new get_wikidata_organization_with_locations to fetch organizations,
+  return organization and load locations and wikidata primary source
+
+### Deprecated
+
+### Removed
+
+### Fixed
+
+### Security
+
+## [4.9.0] - 2026-11-30
+
+### Added
+
 - setting `MEX_BACKEND_CORS_ALLOWED_ORIGINS` for browser origins allowed via CORS
 - `POST /ldap/_search` to look up LDAP persons by attribute values or LDAP functional accounts by mail, with the lookup criteria in the request body in order to avoid logging them
 
 ### Changes
 
-- use new get_wikidata_organization_with_locations to fetch organizations,
-  return organization and load locations and wikidata primary source
 - new template https://github.com/robert-koch-institut/mex-template/releases/tag/2.1.0
-
-### Deprecated
 
 ### Removed
 
