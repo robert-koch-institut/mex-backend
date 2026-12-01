@@ -3,7 +3,7 @@ from typing import Annotated
 
 from pydantic import BaseModel, Field
 
-from mex.backend.types import MergedType, VocabularyFieldName
+from mex.backend.types import MergedType, SuggestibleFieldName
 
 
 class SuggestionSource(Enum):
@@ -14,8 +14,12 @@ class SuggestionSource(Enum):
     CORPUS = "corpus"
 
 
-class VocabularyCandidate(BaseModel):
-    """One candidate value for a vocabulary field, with its evidence."""
+class SuggestionCandidate(BaseModel):
+    """One candidate value for a field, with its evidence.
+
+    The value is a vocabulary concept URI for vocabulary fields and a merged
+    identifier for reference fields.
+    """
 
     value: str
     confidence: Annotated[float, Field(ge=0.0, le=1.0)]
@@ -33,10 +37,10 @@ class VocabularyCandidate(BaseModel):
 
 
 class FieldSuggestion(BaseModel):
-    """Ranked candidate values for a single vocabulary field."""
+    """Ranked candidate values for a single vocabulary or reference field."""
 
-    field: VocabularyFieldName
-    candidates: list[VocabularyCandidate]
+    field: SuggestibleFieldName
+    candidates: list[SuggestionCandidate]
     sampleSize: Annotated[
         int,
         Field(
@@ -52,7 +56,7 @@ class FieldSuggestion(BaseModel):
 
 
 class SuggestionResponse(BaseModel):
-    """Per field vocabulary suggestions derived from a partial draft item."""
+    """Per field suggestions derived from a partial draft item."""
 
     entityType: MergedType
     cohortSize: Annotated[int, Field(ge=0)]

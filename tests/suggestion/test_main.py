@@ -1,8 +1,11 @@
+from collections import deque
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from mex.backend.graph.connector import GraphConnector
 from mex.backend.suggestion.models import SuggestionSource
+from mex.common.models import ResourceRuleSetResponse, SubtractiveResource
 
 if TYPE_CHECKING:
     from fastapi.testclient import TestClient
@@ -103,7 +106,7 @@ def test_suggest_with_mocked_graph(
     assert _field(payload, "theme")["source"] == SuggestionSource.CORPUS.value
 
 
-def test_suggest_without_vocabulary_fields(
+def test_suggest_without_suggestible_fields(
     client_with_api_key_read_permission: TestClient, mocked_graph: MockedGraph
 ) -> None:
     payload = _suggest(
@@ -349,3 +352,109 @@ def test_suggest_survives_half_typed_lucene_syntax(
     )
 
     assert _values(payload, "theme")[0] == BIOINFORMATICS
+
+
+@pytest.mark.integration
+def test_suggest_ranks_references_from_the_text_signal(
+    client_with_api_key_read_permission: TestClient,
+    loaded_suggestion_corpus: SuggestionCorpus,
+) -> None:
+    payload = _suggest(
+        client_with_api_key_read_permission,
+        additive={
+            "entityType": "AdditiveResource",
+            "title": [{"value": "Laborbefund", "language": "de"}],
+        },
+    )
+
+    unit_beta = str(loaded_suggestion_corpus["unit_beta"].stableTargetId)
+    contact_point = str(loaded_suggestion_corpus["contact_point"].stableTargetId)
+    assert _values(payload, "unitInCharge")[0] == unit_beta
+    assert _field(payload, "unitInCharge")["source"] == (
+        SuggestionSource.NEIGHBOURHOOD.value
+    )
+    assert _values(payload, "contact") == [contact_point]
+    suggested_fields = {s["field"] for s in payload["suggestions"]}
+    assert "hadPrimarySource" not in suggested_fields
+    assert "supersededBy" not in suggested_fields
+
+
+@pytest.mark.integration
+def test_suggest_honours_subtractive_rules_on_references(
+    client_with_api_key_read_permission: TestClient,
+    loaded_suggestion_corpus: SuggestionCorpus,
+) -> None:
+    """Removed references must not count, just like removed vocabulary values.
+
+    Every resource shares one contact point, so it spans a cohort of all 33
+    resources: 18 alpha and 15 beta. Three beta resources have their unit
+    removed by a subtractive rule, which leaves them without any effective
+    unit, so they drop out of the field support as well.
+    """
+    unit_alpha = loaded_suggestion_corpus["unit_alpha"].stableTargetId
+    unit_beta = loaded_suggestion_corpus["unit_beta"].stableTargetId
+    beta_resources = [
+        resource
+        for resource in loaded_suggestion_corpus["resources"]
+        if resource.unitInCharge == [unit_beta]
+    ]
+    deque(
+        GraphConnector.get().ingest_items(
+            [
+                ResourceRuleSetResponse(
+                    subtractive=SubtractiveResource(unitInCharge=[unit_beta]),
+                    stableTargetId=resource.stableTargetId,
+                )
+                for resource in beta_resources[:3]
+            ]
+        )
+    )
+
+    payload = _suggest(
+        client_with_api_key_read_permission,
+        additive={
+            "entityType": "AdditiveResource",
+            "contact": [str(loaded_suggestion_corpus["contact_point"].stableTargetId)],
+        },
+        fields=["unitInCharge"],
+        limit=10,
+    )
+
+    field = _field(payload, "unitInCharge")
+    assert field["source"] == SuggestionSource.COHORT.value
+    assert field["sampleSize"] == 30
+    assert _supports(payload, "unitInCharge") == {
+        str(unit_alpha): 18,
+        str(unit_beta): 12,
+    }
+
+
+@pytest.mark.integration
+def test_suggest_does_not_filter_on_the_field_being_suggested(
+    client_with_api_key_read_permission: TestClient,
+    loaded_suggestion_corpus: SuggestionCorpus,
+) -> None:
+    """Explicitly asking for a filled reference must not echo the input back.
+
+    Filtering the cohort on `unitInCharge` while ranking `unitInCharge` would
+    make every cohort member agree with the draft, so the beta unit could never
+    show up. Without that filter only the corpus prior is left.
+    """
+    payload = _suggest(
+        client_with_api_key_read_permission,
+        additive={
+            "entityType": "AdditiveResource",
+            "unitInCharge": [
+                str(loaded_suggestion_corpus["unit_alpha"].stableTargetId)
+            ],
+        },
+        fields=["unitInCharge"],
+        limit=10,
+    )
+
+    assert payload["cohortSize"] == 33
+    assert _field(payload, "unitInCharge")["source"] == SuggestionSource.CORPUS.value
+    assert _supports(payload, "unitInCharge") == {
+        str(loaded_suggestion_corpus["unit_alpha"].stableTargetId): 18,
+        str(loaded_suggestion_corpus["unit_beta"].stableTargetId): 15,
+    }

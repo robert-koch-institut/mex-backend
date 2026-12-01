@@ -23,7 +23,7 @@ import click
 
 from mex.backend.merged.helpers import search_merged_items_in_graph
 from mex.backend.settings import BackendSettings
-from mex.backend.suggestion.helpers import suggest_vocabulary_values_from_graph
+from mex.backend.suggestion.helpers import suggest_field_values_from_graph
 from mex.common.fields import (
     REFERENCE_FIELDS_BY_CLASS_NAME,
     TEXT_FIELDS_BY_CLASS_NAME,
@@ -151,7 +151,7 @@ def main(  # pragma: no cover
                 if getattr(item, field, None)
             }
         )
-        response = suggest_vocabulary_values_from_graph(
+        response = suggest_field_values_from_graph(
             additive=draft,
             requested_fields=[],
             exclude_identifier=str(item.identifier),

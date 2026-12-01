@@ -4,20 +4,20 @@ from typing import TYPE_CHECKING
 from mex.backend.settings import BackendSettings
 from mex.backend.suggestion.models import (
     FieldSuggestion,
+    SuggestionCandidate,
     SuggestionSource,
-    VocabularyCandidate,
 )
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from mex.backend.suggestion.transform import FieldAggregation, Neighbour
-    from mex.backend.types import VocabularyFieldName
+    from mex.backend.types import SuggestibleFieldName
 
 
 def score_field(  # noqa: PLR0913, PLR0917
-    field_name: VocabularyFieldName,
-    allowed_values: frozenset[str],
+    field_name: SuggestibleFieldName,
+    allowed_values: frozenset[str] | None,
     cohort: FieldAggregation | None,
     corpus: FieldAggregation | None,
     neighbours: Sequence[Neighbour],
@@ -49,8 +49,9 @@ def score_field(  # noqa: PLR0913, PLR0917
     comparable items that include the value, not a distribution over values.
 
     Args:
-        field_name: The vocabulary field being suggested
-        allowed_values: Values the vocabulary permits for this field
+        field_name: The vocabulary or reference field being suggested
+        allowed_values: Values the vocabulary permits for this field, or `None`
+            to accept any observed value, as for reference fields
         cohort: Distribution over items sharing the draft's references, if any
         corpus: Distribution over all items of the entity type, if any
         neighbours: Top scoring full text matches, may be empty
@@ -107,9 +108,11 @@ def score_field(  # noqa: PLR0913, PLR0917
         support_counts = corpus_counts
         sample_size = corpus_support
 
-    candidates: list[VocabularyCandidate] = []
+    candidates: list[SuggestionCandidate] = []
     observed = set(cohort_counts) | set(neighbour_counts) | set(corpus_counts)
-    for value in sorted(observed & allowed_values):
+    for value in sorted(
+        observed if allowed_values is None else observed & allowed_values
+    ):
         prior = corpus_counts.get(value, 0) / corpus_support if corpus_support else 0.0
         if not total_weight:
             confidence = prior
@@ -126,7 +129,7 @@ def score_field(  # noqa: PLR0913, PLR0917
         if confidence < min_confidence:
             continue
         candidates.append(
-            VocabularyCandidate(
+            SuggestionCandidate(
                 value=value,
                 confidence=round(confidence, 4),
                 support=support_counts.get(value, 0),

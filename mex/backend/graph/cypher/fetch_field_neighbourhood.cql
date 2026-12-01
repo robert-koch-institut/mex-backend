@@ -1,4 +1,4 @@
-<# Fetch the top scoring merged items for a query string, with their values.
+<# Fetch the top scoring merged items for a query string, with their field values.
 
 Unlike the cohort aggregation, this returns raw per item evidence rather than
 counts. The neighbourhood is capped at `neighbour_limit` items, so the payload
@@ -14,17 +14,17 @@ Args:
     labels: Labels to restrict the neighbourhood to
     exclude_identifier: Identifier of a merged item to leave out
     neighbour_limit: Cap on merged items allowed to vote
-    vocabulary_fields: Vocabulary field names to collect
+    fields: Vocabulary or reference field names to collect
     subtractive_labels: Labels whose values are removals
 
 Returns:
     neighbours: List of merged items, highest scoring first, each with:
         identifier: Identifier of the merged item
         score: Lucene relevance score
-        fields: List of effective values per non empty vocabulary field
+        fields: List of effective values per non empty field
 -#>
 <% from "macros/search_nodes_with_score.cql" import search_nodes_with_score with context -%>
-<% from "macros/collect_effective_vocabulary_values.cql" import collect_effective_vocabulary_values with context -%>
+<% from "macros/collect_effective_values.cql" import collect_effective_values with context -%>
 
 <<search_nodes_with_score()>>
 WHERE
@@ -34,7 +34,7 @@ WHERE
     <%- endif %>
 ORDER BY score DESC, merged_node.identifier ASC
 LIMIT $neighbour_limit
-<<collect_effective_vocabulary_values(carry="score, ")>>
+<<collect_effective_values(carry="score, ")>>
 WITH merged_node, score, collect({field: field, values: values_on_item}) AS fields
 ORDER BY score DESC, merged_node.identifier ASC
 RETURN collect({

@@ -17,7 +17,13 @@ from mex.common.models import (
     ResourceRuleSetResponse,
     SubtractiveResource,
 )
-from mex.common.types import AccessRestriction, Text, TextLanguage, Theme
+from mex.common.types import (
+    AccessRestriction,
+    ResourceCreationMethod,
+    Text,
+    TextLanguage,
+    Theme,
+)
 
 
 class SuggestionCorpus(TypedDict):
@@ -61,6 +67,7 @@ def suggestion_corpus() -> SuggestionCorpus:
     primary_source = ExtractedPrimarySource(
         hadPrimarySource=MEX_PRIMARY_SOURCE_STABLE_TARGET_ID,
         identifierInPrimarySource="ps-suggestion",
+        title=[Text(value="Vorschlagsquelle", language=TextLanguage.DE)],
     )
     contact_point = ExtractedContactPoint(
         email=["suggest@contact-point.one"],
@@ -95,6 +102,7 @@ def suggestion_corpus() -> SuggestionCorpus:
             contact=[contact_point.stableTargetId],
             hadPrimarySource=primary_source.stableTargetId,
             identifierInPrimarySource=slug,
+            resourceCreationMethod=[ResourceCreationMethod["OTHER"]],
             theme=[theme],
             title=[Text(value=title, language=TextLanguage.DE)],
             unitInCharge=[unit.stableTargetId],

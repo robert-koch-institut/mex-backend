@@ -9,8 +9,9 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
-- new endpoint `POST /v0/rule-item/_suggest` that ranks likely vocabulary values for a
-  partially filled draft item, for data entry forms like the editor's fasttrack mode
+- new endpoint `POST /v0/rule-item/_suggest` that ranks likely vocabulary values and
+  referenced identifiers for a partially filled draft item, for data entry forms like
+  the editor's fasttrack mode; provenance references are never suggested
 - new console script `backend-suggestion-eval` that evaluates those suggestions by
   leave-one-out against whatever graph `MEX_GRAPH_URL` points at
 - new settings `MEX_BACKEND_SUGGESTION_COHORT_BLEND_WEIGHT`,
@@ -19,6 +20,8 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   `MEX_BACKEND_SUGGESTION_CORPUS_PRIOR_TTL` to tune suggestion scoring
 - new `VocabularyFieldName` enum, generated from the vocabulary fields of all extracted
   and additive classes
+- new `SuggestibleFieldName` enum, the vocabulary and non-provenance reference fields
+  the suggestion endpoint can rank
 
 ### Changes
 

@@ -3,9 +3,10 @@ import pytest
 from mex.backend.suggestion.models import SuggestionSource
 from mex.backend.suggestion.scoring import score_field
 from mex.backend.suggestion.transform import FieldAggregation, Neighbour
-from mex.backend.types import VocabularyFieldName
+from mex.backend.types import SuggestibleFieldName
 
-THEME = VocabularyFieldName("theme")
+THEME = SuggestibleFieldName("theme")
+CONTACT = SuggestibleFieldName("contact")
 ALLOWED = frozenset({"v", "w"})
 # prior: v = 100/1000 = 0.1, w = 900/1000 = 0.9
 CORPUS = FieldAggregation(field_support=1000, counts={"v": 100, "w": 900})
@@ -166,6 +167,14 @@ def test_score_field_ignores_values_outside_the_vocabulary() -> None:
     result = score_field(THEME, ALLOWED, cohort, CORPUS, [], 5, 0.0)
 
     assert "stale-value" not in _confidences(result)
+
+
+def test_score_field_accepts_any_value_without_a_vocabulary() -> None:
+    corpus = FieldAggregation(10, {"identifierA": 6, "identifierB": 4})
+    result = score_field(CONTACT, None, None, corpus, [], 5, 0.0)
+
+    assert _confidences(result) == {"identifierA": 0.6, "identifierB": 0.4}
+    assert result.field == CONTACT
 
 
 def test_score_field_filters_by_min_confidence() -> None:

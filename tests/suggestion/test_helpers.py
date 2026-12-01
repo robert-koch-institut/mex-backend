@@ -15,10 +15,10 @@ from mex.backend.suggestion.helpers import (
     derive_query_string,
     derive_reference_filters,
     get_corpus_prior,
-    suggest_vocabulary_values_from_graph,
+    suggest_field_values_from_graph,
 )
 from mex.backend.suggestion.models import SuggestionSource
-from mex.backend.types import VocabularyFieldName
+from mex.backend.types import SuggestibleFieldName
 from mex.common.models import AdditiveContactPoint, AdditiveResource
 from mex.common.types import Text, TextLanguage, Theme
 
@@ -58,7 +58,7 @@ def test_derive_query_string_escapes_half_typed_input() -> None:
 def test_derive_reference_filters() -> None:
     additive = AdditiveResource(unitInCharge=["bFQoRhcVH5DHUq"])
 
-    filters = derive_reference_filters(additive)
+    filters = derive_reference_filters(additive, [])
 
     assert len(filters) == 1
     assert str(filters[0].field.value) == "unitInCharge"
@@ -66,7 +66,17 @@ def test_derive_reference_filters() -> None:
 
 
 def test_derive_reference_filters_without_references() -> None:
-    assert derive_reference_filters(AdditiveResource()) == []
+    assert derive_reference_filters(AdditiveResource(), []) == []
+
+
+def test_derive_reference_filters_skips_fields_being_suggested() -> None:
+    additive = AdditiveResource(
+        unitInCharge=["bFQoRhcVH5DHUq"], contact=["bFQoRhcVH5DHUr"]
+    )
+
+    filters = derive_reference_filters(additive, ["contact"])
+
+    assert [str(f.field.value) for f in filters] == ["unitInCharge"]
 
 
 def test_derive_field_names_defaults_to_unfilled_fields() -> None:
@@ -78,15 +88,26 @@ def test_derive_field_names_defaults_to_unfilled_fields() -> None:
     assert "accessRestriction" in field_names
 
 
+def test_derive_field_names_includes_references_but_not_provenance() -> None:
+    additive = AdditiveResource(unitInCharge=["bFQoRhcVH5DHUq"])
+
+    field_names = derive_field_names(additive, [])
+
+    assert "unitInCharge" not in field_names
+    assert "contact" in field_names
+    assert "hadPrimarySource" not in field_names
+    assert "supersededBy" not in field_names
+
+
 def test_derive_field_names_honours_an_explicit_request() -> None:
     additive = AdditiveResource(theme=[Theme["PUBLIC_HEALTH"]])
 
-    assert derive_field_names(additive, [VocabularyFieldName("theme")]) == ["theme"]
+    assert derive_field_names(additive, [SuggestibleFieldName("theme")]) == ["theme"]
 
 
 def test_derive_field_names_drops_fields_foreign_to_the_entity_type() -> None:
     assert (
-        derive_field_names(AdditiveResource(), [VocabularyFieldName("activityType")])
+        derive_field_names(AdditiveResource(), [SuggestibleFieldName("activityType")])
         == []
     )
 
@@ -123,13 +144,11 @@ def test_get_corpus_prior_refetches_a_stale_entry(mocked_graph: MockedGraph) -> 
 
 
 @pytest.mark.usefixtures("settings")
-def test_suggest_returns_early_without_vocabulary_fields(
+def test_suggest_returns_early_without_suggestible_fields(
     mocked_graph: MockedGraph,
 ) -> None:
-    """Six of fourteen merged types have no vocabulary fields at all."""
-    response = suggest_vocabulary_values_from_graph(
-        AdditiveContactPoint(), [], None, 3, 0.0
-    )
+    """Contact points and locations have no vocabulary or reference fields."""
+    response = suggest_field_values_from_graph(AdditiveContactPoint(), [], None, 3, 0.0)
 
     assert response.suggestions == []
     assert mocked_graph.call_args_list == []
@@ -141,7 +160,7 @@ def test_suggest_skips_the_neighbourhood_without_text(
 ) -> None:
     mocked_graph.return_value = EMPTY_AGGREGATION
 
-    suggest_vocabulary_values_from_graph(
+    suggest_field_values_from_graph(
         AdditiveResource(unitInCharge=["bFQoRhcVH5DHUq"]), [], None, 3, 0.0
     )
 
@@ -155,7 +174,7 @@ def test_suggest_skips_the_cohort_without_references(
 ) -> None:
     mocked_graph.side_effect = [EMPTY_AGGREGATION, EMPTY_NEIGHBOURHOOD]
 
-    suggest_vocabulary_values_from_graph(
+    suggest_field_values_from_graph(
         AdditiveResource(title=[Text(value="Studie", language=TextLanguage.DE)]),
         [],
         None,
@@ -173,7 +192,7 @@ def test_suggest_skips_the_neighbourhood_when_text_escapes_to_nothing(
 ) -> None:
     mocked_graph.return_value = EMPTY_AGGREGATION
 
-    suggest_vocabulary_values_from_graph(
+    suggest_field_values_from_graph(
         AdditiveResource(title=[Text(value="NOT", language=TextLanguage.DE)]),
         [],
         None,
@@ -199,9 +218,9 @@ def test_suggest_degrades_when_a_signal_fails(
     def explode(*_args: object, **_kwargs: object) -> None:
         raise Neo4jError(message)
 
-    monkeypatch.setattr(GraphConnector, "fetch_vocabulary_neighbourhood", explode)
+    monkeypatch.setattr(GraphConnector, "fetch_field_neighbourhood", explode)
 
-    response = suggest_vocabulary_values_from_graph(
+    response = suggest_field_values_from_graph(
         AdditiveResource(title=[Text(value="Studie", language=TextLanguage.DE)]),
         [],
         None,
@@ -218,7 +237,7 @@ def test_suggest_degrades_when_the_cohort_fails(
     mocked_graph: MockedGraph, monkeypatch: MonkeyPatch
 ) -> None:
     mocked_graph.return_value = EMPTY_AGGREGATION
-    original = GraphConnector.aggregate_vocabulary_values
+    original = GraphConnector.aggregate_field_values
     calls = {"n": 0}
     message = "cohort is having a bad day"
 
@@ -228,11 +247,9 @@ def test_suggest_degrades_when_the_cohort_fails(
             raise Neo4jError(message)
         return original(self, **kwargs)  # type: ignore[arg-type]
 
-    monkeypatch.setattr(
-        GraphConnector, "aggregate_vocabulary_values", explode_on_cohort
-    )
+    monkeypatch.setattr(GraphConnector, "aggregate_field_values", explode_on_cohort)
 
-    response = suggest_vocabulary_values_from_graph(
+    response = suggest_field_values_from_graph(
         AdditiveResource(unitInCharge=["bFQoRhcVH5DHUq"]), [], None, 3, 0.0
     )
 

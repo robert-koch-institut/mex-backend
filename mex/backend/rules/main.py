@@ -18,9 +18,9 @@ from mex.backend.suggestion.constants import (
     DEFAULT_CANDIDATE_LIMIT,
     MAX_CANDIDATE_LIMIT,
 )
-from mex.backend.suggestion.helpers import suggest_vocabulary_values_from_graph
+from mex.backend.suggestion.helpers import suggest_field_values_from_graph
 from mex.backend.suggestion.models import SuggestionResponse
-from mex.backend.types import RuleType, VocabularyFieldName
+from mex.backend.types import RuleType, SuggestibleFieldName
 from mex.common.models import (
     AnyAdditiveModel,
     AnyRuleModel,
@@ -85,23 +85,28 @@ def search_rule_items_advanced(
 def suggest_rule_item_values(
     additive: Annotated[AnyAdditiveModel, Body(discriminator="entityType")],
     fields: Annotated[
-        Sequence[VocabularyFieldName], Body(max_length=len(VocabularyFieldName))
+        Sequence[SuggestibleFieldName], Body(max_length=len(SuggestibleFieldName))
     ] = [],
     excludeIdentifier: Annotated[Identifier | None, Body()] = None,
     limit: Annotated[int, Body(ge=1, le=MAX_CANDIDATE_LIMIT)] = DEFAULT_CANDIDATE_LIMIT,
     minConfidence: Annotated[float, Body(ge=0.0, le=1.0)] = 0.0,
 ) -> SuggestionResponse:
-    """Suggest likely vocabulary values for a partially filled draft item.
+    """Suggest likely field values for a partially filled draft item.
 
     Intended for data entry forms: post the item as far as the user has filled
-    it in and get back, per vocabulary field, the values that comparable
-    existing items carry. What to do with them, for example prefilling a field
-    or merely reordering a dropdown, is left to the client.
+    it in and get back, per vocabulary or reference field, the values that
+    comparable existing items carry. Vocabulary candidates are concept URIs,
+    reference candidates are merged identifiers the client resolves for display.
+    Provenance references (`hadPrimarySource`, `stableTargetId` and
+    `supersededBy`) are never suggested. What to do with the candidates, for
+    example prefilling a field or merely reordering a dropdown, is left to the
+    client.
 
     Evidence is drawn from three graph derived signals, blended and shrunk
     toward the corpus wide prior:
 
-    - the references already on the draft, e.g. items of the same `unitInCharge`
+    - the references already on the draft, e.g. items of the same `unitInCharge`,
+      except those that are themselves being suggested
     - the draft's free text, matched against the full text index, where the top
       scoring items vote weighted by their relevance
     - the unconditioned distribution over all items of the same entity type
@@ -119,7 +124,7 @@ def suggest_rule_item_values(
     least 300ms and cancel requests that are still in flight when the draft
     changes again.
     """
-    return suggest_vocabulary_values_from_graph(
+    return suggest_field_values_from_graph(
         additive=additive,
         requested_fields=fields,
         exclude_identifier=str(excludeIdentifier) if excludeIdentifier else None,

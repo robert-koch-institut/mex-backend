@@ -557,15 +557,15 @@ END AS values;"""
     )
 
 
-def test_collect_effective_vocabulary_values(query_builder: QueryBuilder) -> None:
-    query = query_builder.test_collect_effective_vocabulary_values()
+def test_collect_effective_values(query_builder: QueryBuilder) -> None:
+    query = query_builder.test_collect_effective_values()
 
     assert (
         query.render()
         == """\
 MATCH (merged_node:MergedThis)
 MATCH (component:ExtractedThis|AdditiveThis|SubtractiveThis)-[:stableTargetId]->(merged_node)
-UNWIND $vocabulary_fields AS field
+UNWIND $fields AS field
 WITH
     merged_node,
     field,
@@ -574,7 +574,10 @@ WITH
         WHEN component[field] IS NULL THEN []
         WHEN component[field] IS :: LIST<ANY> THEN component[field]
         ELSE [component[field]]
-    END AS values_on_component
+    END + [
+        (component)-[reference]->(referenced_node:MergedThis)
+        WHERE type(reference) = field | referenced_node.identifier
+    ] AS values_on_component
 UNWIND values_on_component AS value
 WITH
     merged_node,

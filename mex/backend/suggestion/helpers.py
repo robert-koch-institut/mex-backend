@@ -24,13 +24,17 @@ from mex.backend.suggestion.transform import (
     transform_aggregations,
     transform_neighbours,
 )
-from mex.backend.types import MergedType, ReferenceFieldName, VocabularyFieldName
+from mex.backend.types import (
+    SUGGESTIBLE_FIELDS_BY_CLASS_NAME,
+    MergedType,
+    ReferenceFieldName,
+    SuggestibleFieldName,
+)
 from mex.common.fields import (
     REFERENCE_FIELDS_BY_CLASS_NAME,
     STRING_FIELDS_BY_CLASS_NAME,
     TEXT_FIELDS_BY_CLASS_NAME,
     VOCABULARIES_BY_FIELDS_BY_CLASS_NAMES,
-    VOCABULARY_FIELDS_BY_CLASS_NAME,
 )
 from mex.common.logging import logger
 from mex.common.transform import ensure_prefix
@@ -42,7 +46,7 @@ if TYPE_CHECKING:
 
 
 class CachedAggregations(BaseModel):
-    """A corpus wide vocabulary distribution, with the time it was computed.
+    """A corpus wide field value distribution, with the time it was computed.
 
     The cache connectors have no expiry of their own, so freshness is carried in
     the payload and checked on read. The timestamp is unix epoch seconds rather
@@ -89,17 +93,23 @@ def derive_query_string(additive: AnyAdditiveModel) -> str:
     )
 
 
-def derive_reference_filters(additive: AnyAdditiveModel) -> list[ReferenceFilter]:
+def derive_reference_filters(
+    additive: AnyAdditiveModel,
+    exclude_fields: Sequence[str],
+) -> list[ReferenceFilter]:
     """Build reference filters from the references populated on a draft item.
 
     Only fields that are both populated and known to be reference fields are
     used, so a draft that has not yet picked a unit simply contributes no
-    filter rather than an empty one.
+    filter rather than an empty one. Fields that are being suggested are left
+    out, because filtering the cohort on a field would make every member agree
+    with the draft on it, and the suggestion would merely echo the input.
     """
     populated = {
         field_name: identifiers
         for field_name in REFERENCE_FIELDS_BY_CLASS_NAME[additive.entityType]
-        if (identifiers := _iter_field_values(additive, [field_name]))
+        if field_name not in exclude_fields
+        and (identifiers := _iter_field_values(additive, [field_name]))
     }
     return [
         ReferenceFilter(
@@ -112,16 +122,16 @@ def derive_reference_filters(additive: AnyAdditiveModel) -> list[ReferenceFilter
 
 def derive_field_names(
     additive: AnyAdditiveModel,
-    requested: Sequence[VocabularyFieldName],
+    requested: Sequence[SuggestibleFieldName],
 ) -> list[str]:
-    """Pick the vocabulary fields to suggest for a draft item.
+    """Pick the vocabulary and reference fields to suggest for a draft item.
 
     Defaults to the fields the draft has not filled in yet: there is no point
     ranking a field the user has already answered, and leaving them out keeps
     the response small. An explicit request wins, but is still restricted to
     fields that exist on this entity type.
     """
-    available = VOCABULARY_FIELDS_BY_CLASS_NAME[additive.entityType]
+    available = SUGGESTIBLE_FIELDS_BY_CLASS_NAME[additive.entityType]
     if requested:
         wanted = {str(field.value) for field in requested}
         return [name for name in available if name in wanted]
@@ -130,7 +140,7 @@ def derive_field_names(
 
 def get_corpus_prior(
     entity_type: str,
-    vocabulary_fields: Sequence[str],
+    fields: Sequence[str],
 ) -> tuple[int, dict[str, FieldAggregation]]:
     """Fetch the unconditioned distribution for an entity type, via the cache.
 
@@ -149,9 +159,9 @@ def get_corpus_prior(
             return corpus.cohortSize, transform_aggregations(corpus.aggregations)
 
     connector = GraphConnector.get()
-    record = connector.aggregate_vocabulary_values(
+    record = connector.aggregate_field_values(
         entity_type=[entity_type],
-        vocabulary_fields=vocabulary_fields,
+        fields=fields,
         reference_filters=None,
         exclude_identifier=None,
         top_k=AGGREGATION_TOP_K,
@@ -168,18 +178,21 @@ def get_corpus_prior(
     return int(record["cohortSize"]), transform_aggregations(record["aggregations"])
 
 
-def suggest_vocabulary_values_from_graph(
+def suggest_field_values_from_graph(
     additive: AnyAdditiveModel,
-    requested_fields: Sequence[VocabularyFieldName],
+    requested_fields: Sequence[SuggestibleFieldName],
     exclude_identifier: str | None,
     limit: int,
     min_confidence: float,
 ) -> SuggestionResponse:
-    """Suggest likely vocabulary values for a partially filled draft item.
+    """Suggest likely field values for a partially filled draft item.
+
+    Vocabulary fields are ranked by concept URI, reference fields by the merged
+    identifier they point to. Provenance references are never suggested.
 
     Args:
         additive: The draft item, with whatever the user has entered so far
-        requested_fields: Vocabulary fields to rank, or empty for the unfilled ones
+        requested_fields: Fields to rank, or empty for the unfilled ones
         exclude_identifier: Merged item to leave out of every conditioned signal
         limit: How many candidates to return per field
         min_confidence: Drop candidates scoring below this
@@ -197,17 +210,17 @@ def suggest_vocabulary_values_from_graph(
             suggestions=[],
         )
 
-    all_fields = VOCABULARY_FIELDS_BY_CLASS_NAME[additive.entityType]
+    all_fields = SUGGESTIBLE_FIELDS_BY_CLASS_NAME[additive.entityType]
     corpus_size, corpus = get_corpus_prior(entity_type, all_fields)
 
     connector = GraphConnector.get()
     cohort_size = 0
     cohort: dict[str, FieldAggregation] = {}
-    if reference_filters := derive_reference_filters(additive):
+    if reference_filters := derive_reference_filters(additive, field_names):
         try:
-            record = connector.aggregate_vocabulary_values(
+            record = connector.aggregate_field_values(
                 entity_type=[entity_type],
-                vocabulary_fields=field_names,
+                fields=field_names,
                 reference_filters=reference_filters,
                 exclude_identifier=exclude_identifier,
                 top_k=AGGREGATION_TOP_K,
@@ -224,10 +237,10 @@ def suggest_vocabulary_values_from_graph(
     neighbours: list[Neighbour] = []
     if query_string := derive_query_string(additive):
         try:
-            record = connector.fetch_vocabulary_neighbourhood(
+            record = connector.fetch_field_neighbourhood(
                 query_string=query_string,
                 entity_type=[entity_type],
-                vocabulary_fields=field_names,
+                fields=field_names,
                 exclude_identifier=exclude_identifier,
                 hit_limit=NEIGHBOURHOOD_HIT_LIMIT,
                 neighbour_limit=NEIGHBOURHOOD_SIZE,
@@ -241,9 +254,11 @@ def suggest_vocabulary_values_from_graph(
     vocabularies = VOCABULARIES_BY_FIELDS_BY_CLASS_NAMES[entity_type]
     suggestions = [
         score_field(
-            field_name=VocabularyFieldName(field_name),
-            allowed_values=frozenset(
-                str(concept.value) for concept in vocabularies[field_name]
+            field_name=SuggestibleFieldName(field_name),
+            allowed_values=(
+                frozenset(str(concept.value) for concept in vocabularies[field_name])
+                if field_name in vocabularies
+                else None
             ),
             cohort=cohort.get(field_name),
             corpus=corpus.get(field_name),
