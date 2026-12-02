@@ -9,8 +9,11 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
+- `MergedPrimarySource` added to the default `MEX_BACKEND_NON_MERGEABLE_TYPES`
+
 ### Changes
 
+- move `merge_search_result_item` from `.merged.helpers` to `.merged.transform`
 - use new get_wikidata_organization_with_locations to fetch organizations,
   return organization and load locations and wikidata primary source
 
@@ -27,7 +30,9 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 ### Added
 
 - setting `MEX_BACKEND_CORS_ALLOWED_ORIGINS` for browser origins allowed via CORS
-- `POST /ldap/_search` to look up LDAP persons by attribute values or LDAP functional accounts by mail, with the lookup criteria in the request body in order to avoid logging them
+- `POST /ldap/_search` to look up LDAP persons by attribute values or LDAP functional
+  accounts by mail, with the lookup criteria in the request body in order to avoid
+  logging them
 
 ### Changes
 
@@ -101,7 +106,8 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
-- migration logic to reset preventive rules for "switched-off" merged items with workflow rule
+- migration logic to reset preventive rules for "switched-off" merged items with
+  workflow rule
 
 ## [4.5.0] - 2026-09-16
 
