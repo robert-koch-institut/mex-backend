@@ -17,24 +17,47 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   re-running an extractor links to the keeper instead of resurrecting the goner
 - a merge is rolled back when it would leave the goner with values of its own or with
   references still pointing at it, instead of a clean tombstone
+- `MergedPrimarySource` added to the default `MEX_BACKEND_NON_MERGEABLE_TYPES`,
+  because merging primary sources would rewrite the provenance of all their extracted
+  items, which the merging operation does not support
+
+### Changes
+
+- move `merge_search_result_item` from `.merged.helpers` to `.merged.transform`
+- use new get_wikidata_organization_with_locations to fetch organizations,
+  return organization and load locations and wikidata primary source
+- merged-away items now validate as tombstones whose only value is `supersededBy`,
+  so they are returned by merged item search and get endpoints
+
+### Deprecated
+
+### Removed
+
+### Fixed
+
+### Security
+
+## [4.9.0] - 2026-11-30
+
+### Added
+
 - setting `MEX_BACKEND_CORS_ALLOWED_ORIGINS` for browser origins allowed via CORS
+- `POST /ldap/_search` to look up LDAP persons by attribute values or LDAP functional
+  accounts by mail, with the lookup criteria in the request body in order to avoid
+  logging them
 
 ### Changes
 
 - new template https://github.com/robert-koch-institut/mex-template/releases/tag/2.1.0
-- upgrade mex-common to 3.8: merged-away items now validate as tombstones whose only
-  value is `supersededBy`, so they are returned by merged item search and get endpoints
-- `MergedPrimarySource` is added to the default `MEX_BACKEND_NON_MERGEABLE_TYPES`,
-  because merging primary sources would rewrite the provenance of all their extracted
-  items, which the merging operation does not support
-
-### Deprecated
 
 ### Removed
 
 - disable unused redoc api documentation, swagger ui at `/docs` stays
 
 ### Fixed
+
+- `GET /ldap` returned a 500 when `offset` was at or past the last result, now it
+  returns an empty page with the correct `total`
 
 ### Security
 
@@ -95,7 +118,8 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
-- migration logic to reset preventive rules for "switched-off" merged items with workflow rule
+- migration logic to reset preventive rules for "switched-off" merged items with
+  workflow rule
 
 ## [4.5.0] - 2026-09-16
 
