@@ -9,13 +9,7 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
-- `MergedPrimarySource` added to the default `MEX_BACKEND_NON_MERGEABLE_TYPES`
-
 ### Changes
-
-- move `merge_search_result_item` from `.merged.helpers` to `.merged.transform`
-- use new get_wikidata_organization_with_locations to fetch organizations,
-  return organization and load locations and wikidata primary source
 
 ### Deprecated
 
@@ -24,6 +18,18 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 ### Fixed
 
 ### Security
+
+## [4.10.0] - 2026-12-02
+
+### Added
+
+- `MergedPrimarySource` added to the default `MEX_BACKEND_NON_MERGEABLE_TYPES`
+
+### Changes
+
+- move `merge_search_result_item` from `.merged.helpers` to `.merged.transform`
+- use new get_wikidata_organization_with_locations to fetch organizations,
+  return organization and load locations and wikidata primary source
 
 ## [4.9.0] - 2026-11-30
 
