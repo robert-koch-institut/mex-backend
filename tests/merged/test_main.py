@@ -12,7 +12,7 @@ from mex.common.models import (
     OrganizationalUnitRuleSetRequest,
     SubtractiveOrganizationalUnit,
 )
-from mex.common.types import Validation
+from mex.common.types import Identifier, Text, Validation
 
 if TYPE_CHECKING:
     from fastapi.testclient import TestClient
@@ -1105,6 +1105,115 @@ def test_merge_items_leaves_valid_tombstone(
         str(keeper_identifier): None,
         str(goner_identifier): str(keeper_identifier),
     }
+
+
+@pytest.mark.integration
+def test_merge_items_exports_tombstone(
+    client_with_api_key_write_permission: TestClient,
+    loaded_dummy_data: DummyData,
+) -> None:
+    goner_identifier = loaded_dummy_data["organization_1"].stableTargetId
+    keeper_identifier = loaded_dummy_data["organization_2"].stableTargetId
+    response = client_with_api_key_write_permission.post(
+        "/v0/merge/",
+        json={
+            "gonerIdentifier": goner_identifier,
+            "keeperIdentifier": keeper_identifier,
+        },
+    )
+    assert response.status_code == status.HTTP_204_NO_CONTENT, response.text
+
+    # tombstones are exported rather than dropped, so that consumers holding the
+    # goner's identifier can follow `supersededBy` to the keeper
+    exported = client_with_api_key_write_permission.get(
+        "/v0/publishable-merged-item",
+        params={"entityType": ["MergedOrganization"], "publishingTarget": "invenio"},
+    )
+    assert exported.status_code == status.HTTP_200_OK, exported.text
+    assert exported.json()["total"] == 2
+    assert {
+        item["identifier"]: item["supersededBy"] for item in exported.json()["items"]
+    } == {
+        str(keeper_identifier): None,
+        str(goner_identifier): str(keeper_identifier),
+    }
+
+
+@pytest.mark.integration
+def test_merge_items_relinks_earlier_tombstones(
+    client_with_api_key_write_permission: TestClient,
+    loaded_dummy_data: DummyData,
+) -> None:
+    first_goner = Identifier("StandaloneRule")
+    second_goner = loaded_dummy_data["unit_2"].stableTargetId
+    keeper = loaded_dummy_data["unit_1"].stableTargetId
+    for goner_identifier, keeper_identifier in (
+        (first_goner, second_goner),
+        (second_goner, keeper),
+    ):
+        response = client_with_api_key_write_permission.post(
+            "/v0/merge/",
+            json={
+                "gonerIdentifier": goner_identifier,
+                "keeperIdentifier": keeper_identifier,
+            },
+        )
+        assert response.status_code == status.HTTP_204_NO_CONTENT, response.text
+
+    # the earlier tombstone is re-linked as well, so consumers never have to hop
+    # across a chain of tombstones to reach the item that is still alive
+    for tombstone in (first_goner, second_goner):
+        fetched = client_with_api_key_write_permission.get(
+            f"/v0/merged-item/{tombstone}"
+        )
+        assert fetched.status_code == status.HTTP_200_OK, fetched.text
+        assert fetched.json()["supersededBy"] == str(keeper)
+
+
+@pytest.mark.integration
+def test_merge_items_then_rerun_extractor(
+    client_with_api_key_write_permission: TestClient,
+    loaded_dummy_data: DummyData,
+) -> None:
+    goner_extracted = loaded_dummy_data["organization_1"]
+    goner_identifier = goner_extracted.stableTargetId
+    keeper_identifier = loaded_dummy_data["organization_2"].stableTargetId
+    response = client_with_api_key_write_permission.post(
+        "/v0/merge/",
+        json={
+            "gonerIdentifier": goner_identifier,
+            "keeperIdentifier": keeper_identifier,
+        },
+    )
+    assert response.status_code == status.HTTP_204_NO_CONTENT, response.text
+
+    # an extractor delivers the goner's item again, with an updated value
+    rerun = goner_extracted.model_copy(
+        update={
+            "officialName": [Text(value="Robert Koch-Institut", language=None)],
+        }
+    )
+    response = client_with_api_key_write_permission.post(
+        "/v0/ingest", json={"items": [rerun]}
+    )
+    assert response.status_code == status.HTTP_204_NO_CONTENT, response.text
+
+    # the re-ingested item lands on the keeper instead of resurrecting the goner
+    keeper = client_with_api_key_write_permission.get(
+        f"/v0/merged-item/{keeper_identifier}"
+    )
+    assert keeper.status_code == status.HTTP_200_OK, keeper.text
+    assert sorted(text["value"] for text in keeper.json()["officialName"]) == [
+        "RKI",
+        "Robert Koch Institute",
+        "Robert Koch-Institut",
+    ]
+    goner = client_with_api_key_write_permission.get(
+        f"/v0/merged-item/{goner_identifier}"
+    )
+    assert goner.status_code == status.HTTP_200_OK, goner.text
+    assert goner.json()["supersededBy"] == str(keeper_identifier)
+    assert goner.json()["officialName"] == []
 
 
 @pytest.mark.integration
