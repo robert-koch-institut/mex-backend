@@ -13,7 +13,6 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 - narrow full text search hits to the components of the requested entity types
   before resolving their merged items, so typed searches skip hits of other types
-
 - anchor `hadPrimarySource` reference filters on the referenced primary source instead
   of scanning all items, taking in items with rules when filtering for mex-editor
 - skip the per-item reference check when the anchoring filter is the only one
