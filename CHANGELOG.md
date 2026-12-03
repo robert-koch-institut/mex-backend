@@ -36,16 +36,46 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Security
 
+## [4.11.0] - 2026-12-03
+
+### Changes
+
+- narrow full text search hits to the components of the requested entity types
+  before resolving their merged items, so typed searches skip hits of other types
+- anchor `hadPrimarySource` reference filters on the referenced primary source instead
+  of scanning all items, taking in items with rules when filtering for mex-editor
+- skip the per-item reference check when the anchoring filter is the only one
+
+### Fixed
+
+- stop re-running language detection on every read of texts stored without a language:
+  nested nodes now always return `language` (null if unset), saving ~6ms per text
+
+## [4.10.0] - 2026-12-02
+
+### Added
+
+- `MergedPrimarySource` added to the default `MEX_BACKEND_NON_MERGEABLE_TYPES`
+
+### Changes
+
+- move `merge_search_result_item` from `.merged.helpers` to `.merged.transform`
+- use new get_wikidata_organization_with_locations to fetch organizations,
+  return organization and load locations and wikidata primary source
+
 ## [4.9.0] - 2026-11-30
 
 ### Added
 
 - setting `MEX_BACKEND_CORS_ALLOWED_ORIGINS` for browser origins allowed via CORS
-- `POST /ldap/_search` to look up LDAP persons by attribute values or LDAP functional accounts by mail, with the lookup criteria in the request body in order to avoid logging them
+- `POST /ldap/_search` to look up LDAP persons by attribute values or LDAP functional
+  accounts by mail, with the lookup criteria in the request body in order to avoid
+  logging them
 
 ### Changes
 
 - new template https://github.com/robert-koch-institut/mex-template/releases/tag/2.1.0
+
 ### Removed
 
 - disable unused redoc api documentation, swagger ui at `/docs` stays
@@ -114,7 +144,8 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
-- migration logic to reset preventive rules for "switched-off" merged items with workflow rule
+- migration logic to reset preventive rules for "switched-off" merged items with
+  workflow rule
 
 ## [4.5.0] - 2026-09-16
 
