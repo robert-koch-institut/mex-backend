@@ -365,8 +365,16 @@ def test_mocked_graph_commit_raises_error(mocked_graph: MockedGraph) -> None:
         ),
         pytest.param(
             [{"field": "hadPrimarySource", "identifiers": ["bFQoRhcVH5DHUB"]}],
-            None,
+            {"field": "hadPrimarySource", "identifiers": ["bFQoRhcVH5DHUB"]},
             id="lone-had-primary-source-filter",
+        ),
+        pytest.param(
+            [
+                {"field": "hadPrimarySource", "identifiers": ["bFQoRhcVH5DHUB"]},
+                {"field": "contact", "identifiers": ["bFQoRhcVH5DHUC"]},
+            ],
+            {"field": "contact", "identifiers": ["bFQoRhcVH5DHUC"]},
+            id="had-primary-source-picked-last",
         ),
         pytest.param(
             [{"field": "contact", "identifiers": [NO_REFERENCE_SENTINEL]}],
@@ -389,6 +397,57 @@ def test_pick_anchor_filter(
     expected: RawReferenceFilter | None,
 ) -> None:
     assert GraphConnector.pick_anchor_filter(raw_reference_filters) == expected
+
+
+@pytest.mark.parametrize(
+    ("raw_reference_filters", "anchor_filter", "query_string", "expected"),
+    [
+        pytest.param([], None, None, False, id="no-filters"),
+        pytest.param(
+            [{"field": "contact", "identifiers": ["bFQoRhcVH5DHUB"]}],
+            {"field": "contact", "identifiers": ["bFQoRhcVH5DHUB"]},
+            None,
+            False,
+            id="lone-anchor-filter",
+        ),
+        pytest.param(
+            [{"field": "contact", "identifiers": ["bFQoRhcVH5DHUB"]}],
+            {"field": "contact", "identifiers": ["bFQoRhcVH5DHUB"]},
+            "my-query",
+            True,
+            id="search-ignores-anchor",
+        ),
+        pytest.param(
+            [{"field": "contact", "identifiers": [NO_REFERENCE_SENTINEL]}],
+            None,
+            None,
+            True,
+            id="no-anchor",
+        ),
+        pytest.param(
+            [
+                {"field": "contact", "identifiers": ["bFQoRhcVH5DHUB"]},
+                {"field": "unitInCharge", "identifiers": ["bFQoRhcVH5DHUC"]},
+            ],
+            {"field": "contact", "identifiers": ["bFQoRhcVH5DHUB"]},
+            None,
+            True,
+            id="more-filters-than-anchor",
+        ),
+    ],
+)
+def test_must_check_reference_filters(
+    raw_reference_filters: list[RawReferenceFilter],
+    anchor_filter: RawReferenceFilter | None,
+    query_string: str | None,
+    expected: bool,  # noqa: FBT001
+) -> None:
+    assert (
+        GraphConnector.must_check_reference_filters(
+            raw_reference_filters, anchor_filter, query_string
+        )
+        is expected
+    )
 
 
 @pytest.mark.usefixtures("mocked_query_class")
@@ -1244,7 +1303,7 @@ def test_mocked_graph_fetch_merged_items(mocked_graph: MockedGraph) -> None:
             filter_by_identifier=True,
             filter_by_references=True,
             reference_fields=["hadPrimarySource"],
-            anchor_field=None,
+            anchor_field="hadPrimarySource",
             merged_labels=["MergedFoo", "MergedBar", "MergedBatz"],
         ),
         {
@@ -1262,7 +1321,7 @@ def test_mocked_graph_fetch_merged_items(mocked_graph: MockedGraph) -> None:
                 }
             ],
             "reference_fields": ["hadPrimarySource"],
-            "anchor_identifiers": [],
+            "anchor_identifiers": [str(Identifier.generate(100))],
             "skip": 10,
             "identifier": "bFQoRhcVH5DHV1",
         },

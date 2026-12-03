@@ -11,6 +11,10 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Changes
 
+- anchor `hadPrimarySource` reference filters on the referenced primary source instead
+  of scanning all items, taking in items with rules when filtering for mex-editor
+- skip the per-item reference check when the anchoring filter is the only one
+
 ### Deprecated
 
 ### Removed
