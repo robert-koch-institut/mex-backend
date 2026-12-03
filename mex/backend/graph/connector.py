@@ -202,6 +202,7 @@ class GraphConnector(BaseConnector):
         query: Query,
         /,
         access_mode: str = READ_ACCESS,
+        timeout: float | None = None,
         **parameters: Any,  # noqa: ANN401
     ) -> Result:
         """Send and commit a single graph transaction with retry configuration.
@@ -209,13 +210,17 @@ class GraphConnector(BaseConnector):
         Args:
             query: The query string or Query object to execute
             access_mode: Whether to run the query with read or write access
+            timeout: Seconds after which the server aborts the transaction,
+                or None to let it run until the session timeout. Queries served
+                on a request path should always set this, so a pathological
+                query cannot hold a pooled connection for `graph_session_timeout`
             **parameters: Query parameters to substitute in the Cypher query
 
         Returns:
             Result object containing query execution results and metadata
         """
         with self.driver.session(default_access_mode=access_mode) as session:
-            return Result(session.run(query.render(), parameters))
+            return Result(session.run(query.render(), parameters, timeout=timeout))
 
     def _run(
         self,
