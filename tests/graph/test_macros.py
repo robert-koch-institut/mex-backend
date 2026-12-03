@@ -148,6 +148,29 @@ ORDER BY merged_node.identifier, extracted_or_rule_node.identifier, head(labels(
 RETURN extracted_or_rule_node, merged_node;""",
             id="anchor-with-all-components",
         ),
+        pytest.param(
+            False,
+            "hadPrimarySource",
+            None,
+            True,
+            """\
+CALL () {
+    MATCH (anchor_node:MergedThis)
+    WHERE anchor_node.identifier IN $anchor_identifiers
+    MATCH (anchor_node)<-[:hadPrimarySource]-(anchor_component:ExtractedThis|AdditiveThis)
+    MATCH (anchor_component)-[:stableTargetId]->(merged_node:MergedThis)
+    RETURN merged_node
+UNION
+    MATCH (:AdditiveThis)-[:stableTargetId]->(merged_node:MergedThis)
+    WHERE "00000000000002" IN $anchor_identifiers
+    RETURN merged_node
+}
+WITH DISTINCT merged_node
+MATCH (extracted_or_rule_node:ExtractedThis|AdditiveThis)-[:stableTargetId]->(merged_node)
+ORDER BY merged_node.identifier, extracted_or_rule_node.identifier, head(labels(extracted_or_rule_node)) ASC
+RETURN extracted_or_rule_node, merged_node;""",
+            id="anchor-on-had-primary-source-takes-in-rule-items",
+        ),
     ],
 )
 def test_render_match_or_search_nodes(  # noqa: PLR0913, PLR0917
