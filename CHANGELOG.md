@@ -17,6 +17,9 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Fixed
 
+- stop re-running language detection on every read of texts stored without a language:
+  nested nodes now always return `language` (null if unset), saving ~6ms per text
+
 ### Security
 
 ## [4.10.0] - 2026-12-02

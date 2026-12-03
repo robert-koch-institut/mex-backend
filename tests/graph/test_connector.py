@@ -639,7 +639,7 @@ def test_mocked_graph_fetch_extracted_items_none_identifier_sentinel(
                         "identifierInPrimarySource": "mex",
                         "entityType": "ExtractedPrimarySource",
                         "identifier": "00000000000001",
-                        "title": [{"value": "MEx"}],
+                        "title": [{"value": "MEx", "language": None}],
                         "stableTargetId": ["00000000000000"],
                         "hadPrimarySource": ["00000000000000"],
                     }
@@ -785,10 +785,14 @@ def test_mocked_graph_fetch_extracted_items_none_identifier_sentinel(
                         "title": [{"value": "Aktivität 1", "language": "de"}],
                         "abstract": [
                             {"value": "An active activity.", "language": "en"},
-                            {"value": "Eng aktiv Aktivitéit."},
+                            {"value": "Eng aktiv Aktivitéit.", "language": None},
                         ],
                         "website": [
-                            {"title": "Activity Homepage", "url": "https://activity-1"}
+                            {
+                                "title": "Activity Homepage",
+                                "url": "https://activity-1",
+                                "language": None,
+                            }
                         ],
                     }
                 ],
@@ -1121,7 +1125,11 @@ def test_fetch_rule_set_response_in_transaction_sees_uncommitted_write() -> None
                         "parentUnit": ["bFQoRhcVH5DHUx"],
                         "name": [{"value": "Abteilung 1.6", "language": "de"}],
                         "website": [
-                            {"title": "Unit Homepage", "url": "https://unit-1-6"}
+                            {
+                                "title": "Unit Homepage",
+                                "url": "https://unit-1-6",
+                                "language": None,
+                            }
                         ],
                     }
                 ],
@@ -1314,7 +1322,7 @@ def test_mocked_graph_fetch_merged_items(mocked_graph: MockedGraph) -> None:
                                 "identifierInPrimarySource": "mex",
                                 "entityType": "ExtractedPrimarySource",
                                 "identifier": "00000000000001",
-                                "title": [{"value": "MEx"}],
+                                "title": [{"value": "MEx", "language": None}],
                                 "stableTargetId": ["00000000000000"],
                                 "hadPrimarySource": ["00000000000000"],
                             }
@@ -1528,7 +1536,7 @@ def test_mocked_graph_fetch_merged_items(mocked_graph: MockedGraph) -> None:
                                 "name": [{"value": "Unit 1", "language": "en"}],
                                 "stableTargetId": ["bFQoRhcVH5DHUx"],
                                 "unitOf": ["bFQoRhcVH5DHUv"],
-                                "website": [{"url": "https://ou-1"}],
+                                "website": [{"url": "https://ou-1", "language": None}],
                             }
                         ],
                         "entityType": "MergedOrganizationalUnit",
@@ -1692,12 +1700,16 @@ def test_mocked_graph_fetch_merged_items(mocked_graph: MockedGraph) -> None:
                                 "title": [{"value": "Aktivität 1", "language": "de"}],
                                 "abstract": [
                                     {"value": "An active activity.", "language": "en"},
-                                    {"value": "Eng aktiv Aktivitéit."},
+                                    {
+                                        "value": "Eng aktiv Aktivitéit.",
+                                        "language": None,
+                                    },
                                 ],
                                 "website": [
                                     {
                                         "title": "Activity Homepage",
                                         "url": "https://activity-1",
+                                        "language": None,
                                     }
                                 ],
                             }
@@ -1727,6 +1739,7 @@ def test_mocked_graph_fetch_merged_items(mocked_graph: MockedGraph) -> None:
                                     {
                                         "title": "Unit Homepage",
                                         "url": "https://unit-1-6",
+                                        "language": None,
                                     }
                                 ],
                             },

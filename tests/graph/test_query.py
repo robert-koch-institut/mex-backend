@@ -208,7 +208,7 @@ CALL () {
             {value: referenced_merged_node.identifier, position:r.position, label: type(r)}
         ] + [
             (extracted_or_rule_node)-[r]->(referenced_nested_node:Link|Text|Location) |
-            {value: properties(referenced_nested_node), position:r.position, label: type(r)}
+            {value: referenced_nested_node{.*, language: referenced_nested_node.language}, position:r.position, label: type(r)}
         ] AS refs
     WITH
         collect(
@@ -241,7 +241,7 @@ CALL () {
             {value: referenced_merged_node.identifier, position:r.position, label: type(r)}
         ] + [
             (extracted_or_rule_node)-[r]->(referenced_nested_node:Link|Text|Location) |
-            {value: properties(referenced_nested_node), position:r.position, label: type(r)}
+            {value: referenced_nested_node{.*, language: referenced_nested_node.language}, position:r.position, label: type(r)}
         ] AS refs
     WITH
         collect(
@@ -377,7 +377,7 @@ CALL () {
             {value: referenced_merged_node.identifier, position:r.position, label: type(r)}
         ] + [
             (extracted_or_rule_node)-[r]->(referenced_nested_node:Link|Text|Location) |
-            {value: properties(referenced_nested_node), position:r.position, label: type(r)}
+            {value: referenced_nested_node{.*, language: referenced_nested_node.language}, position:r.position, label: type(r)}
         ] AS refs
     ORDER BY merged_node.identifier, extracted_or_rule_node.identifier, head(labels(extracted_or_rule_node)) ASC
     WITH
@@ -421,7 +421,7 @@ CALL () {
             {value: referenced_merged_node.identifier, position:r.position, label: type(r)}
         ] + [
             (extracted_or_rule_node)-[r]->(referenced_nested_node:Link|Text|Location) |
-            {value: properties(referenced_nested_node), position:r.position, label: type(r)}
+            {value: referenced_nested_node{.*, language: referenced_nested_node.language}, position:r.position, label: type(r)}
         ] AS refs
     ORDER BY merged_node.identifier, extracted_or_rule_node.identifier, head(labels(extracted_or_rule_node)) ASC
     WITH
@@ -604,7 +604,7 @@ WITH
         {value: referenced_merged_node.identifier, position:r.position, label: type(r)}
     ] + [
         (extracted_or_rule_node)-[r]->(referenced_nested_node:Link|Text|Location) |
-        {value: properties(referenced_nested_node), position:r.position, label: type(r)}
+        {value: referenced_nested_node{.*, language: referenced_nested_node.language}, position:r.position, label: type(r)}
     ] AS refs
 WITH
     merged_node,
