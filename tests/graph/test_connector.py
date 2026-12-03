@@ -1869,6 +1869,59 @@ def test_fetch_merged_items(
     assert result.one() == expected
 
 
+@pytest.mark.parametrize(
+    ("query_string", "entity_type", "expected_identifiers"),
+    [
+        pytest.param(
+            "Homepage",
+            None,
+            ["bFQoRhcVH5DHUH", "bFQoRhcVH5DHUz"],
+            id="all-types",
+        ),
+        pytest.param(
+            "Homepage",
+            ["MergedOrganizationalUnit"],
+            ["bFQoRhcVH5DHUz"],
+            id="narrowed-to-units",
+        ),
+        pytest.param(
+            "Homepage",
+            ["MergedPerson"],
+            [],
+            id="narrowed-to-type-without-hits",
+        ),
+        pytest.param(
+            # `Abteilung 1.6` only lives on the additive rule of `unit_2`, and
+            # `Abteilung 1.7` on a rule for an item without extracted components
+            "Abteilung",
+            ["MergedOrganizationalUnit"],
+            ["StandaloneRule", "bFQoRhcVH5DHUz"],
+            id="hit-on-rule-component",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("loaded_dummy_data")
+@pytest.mark.integration
+def test_fetch_merged_items_search_with_entity_type(
+    query_string: str,
+    entity_type: list[str] | None,
+    expected_identifiers: list[str],
+) -> None:
+    graph = GraphConnector.get()
+
+    result = graph.fetch_merged_items(
+        query_string=query_string,
+        identifier=None,
+        entity_type=entity_type,
+        reference_filters=None,
+        skip=0,
+        limit=10,
+    ).one()
+
+    assert [item["identifier"] for item in result["items"]] == expected_identifiers
+    assert result["total"] == len(expected_identifiers)
+
+
 @pytest.mark.integration
 def test_fetch_merged_items_reference_filter_combination_across_components(
     loaded_dummy_data: DummyData,
