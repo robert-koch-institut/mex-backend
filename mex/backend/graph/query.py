@@ -53,6 +53,26 @@ def render_constraints(
     return ", ".join(f"{f}: ${f}" for f in fields)
 
 
+def component_labels(merged_labels: list[str]) -> str:
+    """Convert merged labels into the labels of their extracted and rule components.
+
+    Args:
+        merged_labels: Merged class names, e.g. `["MergedPerson"]`
+
+    Returns:
+        Pipe-delimited extracted and rule class names sharing their stem types,
+        e.g. `ExtractedPerson|AdditivePerson|SubtractivePerson|PreventivePerson`
+    """
+    stem_types = {MERGED_MODEL_CLASSES_BY_NAME[name].stemType for name in merged_labels}
+    return "|".join(
+        name
+        for name, model in chain(
+            EXTRACTED_MODEL_CLASSES_BY_NAME.items(), RULE_MODEL_CLASSES_BY_NAME.items()
+        )
+        if model.stemType in stem_types
+    )
+
+
 class Query:
     """Wrapper for queries that can be rendered."""
 
@@ -95,6 +115,7 @@ class QueryBuilder(BaseConnector):
             ensure_prefix=ensure_prefix,
             ensure_postfix=ensure_postfix,
             render_constraints=render_constraints,
+            component_labels=component_labels,
         )
         self._env.globals.update(
             any_additive_label="|".join(ADDITIVE_MODEL_CLASSES_BY_NAME),
