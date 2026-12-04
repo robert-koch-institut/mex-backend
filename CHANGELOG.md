@@ -17,17 +17,12 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   re-running an extractor links to the keeper instead of resurrecting the goner
 - a merge is rolled back when it would leave the goner with values of its own or with
   references still pointing at it, instead of a clean tombstone
-- `MergedPrimarySource` added to the default `MEX_BACKEND_NON_MERGEABLE_TYPES`,
-  because merging primary sources would rewrite the provenance of all their extracted
-  items, which the merging operation does not support
 
 ### Changes
 
-- move `merge_search_result_item` from `.merged.helpers` to `.merged.transform`
-- use new get_wikidata_organization_with_locations to fetch organizations,
-  return organization and load locations and wikidata primary source
-- merged-away items now validate as tombstones whose only value is `supersededBy`,
-  so they are returned by merged item search and get endpoints
+- merging leaves the goner behind as a tombstone whose only value is `supersededBy`;
+  tombstones are returned by merged-item, preview-item and publishable-merged-item
+  search and get endpoints, consumers can tell them apart by `supersededBy`
 
 ### Deprecated
 

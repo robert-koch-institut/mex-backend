@@ -1108,6 +1108,59 @@ def test_merge_items_leaves_valid_tombstone(
 
 
 @pytest.mark.integration
+def test_merge_items_previews_tombstone(
+    client_with_api_key_write_permission: TestClient,
+    loaded_dummy_data: DummyData,
+) -> None:
+    goner_identifier = loaded_dummy_data["organization_1"].stableTargetId
+    keeper_identifier = loaded_dummy_data["organization_2"].stableTargetId
+    response = client_with_api_key_write_permission.post(
+        "/v0/merge/",
+        json={
+            "gonerIdentifier": goner_identifier,
+            "keeperIdentifier": keeper_identifier,
+        },
+    )
+    assert response.status_code == status.HTTP_204_NO_CONTENT, response.text
+
+    # the preview of the tombstone only points at the keeper
+    fetched = client_with_api_key_write_permission.get(
+        f"/v0/preview-item/{goner_identifier}"
+    )
+    assert fetched.status_code == status.HTTP_200_OK, fetched.text
+    assert {
+        key: value for key, value in fetched.json().items() if value not in ([], None)
+    } == {
+        "$type": "PreviewOrganization",
+        "identifier": str(goner_identifier),
+        "supersededBy": str(keeper_identifier),
+    }
+
+    # preview search returns the tombstone as well, editors tell it apart by
+    # `supersededBy`
+    expected = {
+        str(keeper_identifier): None,
+        str(goner_identifier): str(keeper_identifier),
+    }
+    searched = client_with_api_key_write_permission.get(
+        "/v0/preview-item", params={"entityType": ["MergedOrganization"]}
+    )
+    assert searched.status_code == status.HTTP_200_OK, searched.text
+    assert {
+        item["identifier"]: item["supersededBy"] for item in searched.json()["items"]
+    } == expected
+
+    searched_advanced = client_with_api_key_write_permission.post(
+        "/v0/preview-item/_search", json={"entityType": ["MergedOrganization"]}
+    )
+    assert searched_advanced.status_code == status.HTTP_200_OK, searched_advanced.text
+    assert {
+        item["identifier"]: item["supersededBy"]
+        for item in searched_advanced.json()["items"]
+    } == expected
+
+
+@pytest.mark.integration
 def test_merge_items_exports_tombstone(
     client_with_api_key_write_permission: TestClient,
     loaded_dummy_data: DummyData,
