@@ -3,6 +3,8 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from starlette import status
 
+from mex.backend.merged.helpers import merge_items_in_graph
+from mex.backend.rules.helpers import get_rule_set_from_graph
 from tests.conftest import DummyData, DummyDataName, get_graph
 
 if TYPE_CHECKING:
@@ -1106,3 +1108,93 @@ def test_update_rule_set(
             "value": "MEx",
         },
     ]
+
+
+@pytest.mark.integration
+def test_create_rule_set_rejects_superseded_by(
+    client_with_api_key_write_permission: TestClient,
+    loaded_dummy_data: DummyData,
+) -> None:
+    keeper_id = loaded_dummy_data["organization_2"].stableTargetId
+    response = client_with_api_key_write_permission.post(
+        "/v0/rule-set",
+        json={
+            "$type": "OrganizationRuleSetRequest",
+            "additive": {
+                "$type": "AdditiveOrganization",
+                "supersededBy": str(keeper_id),
+            },
+            "preventive": {"$type": "PreventiveOrganization"},
+            "subtractive": {"$type": "SubtractiveOrganization"},
+        },
+    )
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.text
+    assert "supersededBy can only be set by merging items" in response.text
+
+
+@pytest.mark.integration
+def test_update_rule_set_rejects_superseded_by(
+    client_with_api_key_write_permission: TestClient,
+    loaded_dummy_data: DummyData,
+) -> None:
+    goner_id = loaded_dummy_data["organization_1"].stableTargetId
+    keeper_id = loaded_dummy_data["organization_2"].stableTargetId
+    response = client_with_api_key_write_permission.put(
+        f"/v0/rule-set/{goner_id}",
+        json={
+            "$type": "OrganizationRuleSetRequest",
+            "additive": {
+                "$type": "AdditiveOrganization",
+                "supersededBy": str(keeper_id),
+            },
+            "preventive": {"$type": "PreventiveOrganization"},
+            "subtractive": {"$type": "SubtractiveOrganization"},
+        },
+    )
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.text
+    assert get_rule_set_from_graph(goner_id) is None
+
+
+@pytest.mark.integration
+def test_update_rule_set_of_superseded_item(
+    client_with_api_key_write_permission: TestClient,
+    loaded_dummy_data: DummyData,
+) -> None:
+    goner_id = loaded_dummy_data["organization_1"].stableTargetId
+    keeper_id = loaded_dummy_data["organization_2"].stableTargetId
+    merge_items_in_graph(goner_id, keeper_id)
+
+    response = client_with_api_key_write_permission.put(
+        f"/v0/rule-set/{goner_id}",
+        json={
+            "$type": "OrganizationRuleSetRequest",
+            "additive": {"$type": "AdditiveOrganization", "supersededBy": None},
+            "preventive": {"$type": "PreventiveOrganization"},
+            "subtractive": {"$type": "SubtractiveOrganization"},
+        },
+    )
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.text
+    assert f"item was merged into {keeper_id}" in response.text
+    rule_set = get_rule_set_from_graph(goner_id)
+    assert rule_set
+    assert rule_set.additive.supersededBy == keeper_id
+
+
+@pytest.mark.integration
+def test_delete_rule_set_of_superseded_item(
+    client_with_api_key_write_permission: TestClient,
+    loaded_dummy_data: DummyData,
+) -> None:
+    goner_id = loaded_dummy_data["organization_1"].stableTargetId
+    keeper_id = loaded_dummy_data["organization_2"].stableTargetId
+    merge_items_in_graph(goner_id, keeper_id)
+
+    response = client_with_api_key_write_permission.delete(f"/v0/rule-set/{goner_id}")
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.text
+    rule_set = get_rule_set_from_graph(goner_id)
+    assert rule_set
+    assert rule_set.additive.supersededBy == keeper_id
+
+    # the keeper is still editable
+    response = client_with_api_key_write_permission.delete(f"/v0/rule-set/{keeper_id}")
+    assert response.status_code == status.HTTP_204_NO_CONTENT, response.text
