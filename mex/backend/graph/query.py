@@ -22,12 +22,14 @@ from mex.common.fields import (
     REFERENCED_ENTITY_TYPES_BY_CLASS_NAME,
 )
 from mex.common.models import (
+    ADDITIVE_MODEL_CLASSES_BY_NAME,
     EXTRACTED_AND_RULE_MODEL_CLASSES_BY_NAME,
     EXTRACTED_MODEL_CLASSES_BY_NAME,
     MERGED_MODEL_CLASSES_BY_NAME,
     MEX_EDITOR_PRIMARY_SOURCE_STABLE_TARGET_ID,
     RULE_MODEL_CLASSES_BY_NAME,
     RULE_MODEL_CLASSES_BY_TYPE_BY_NAME,
+    SUBTRACTIVE_MODEL_CLASSES_BY_NAME,
 )
 from mex.common.transform import (
     dromedary_to_kebab,
@@ -49,6 +51,26 @@ def render_constraints(
 ) -> str:
     """Convert a list of field names into cypher node/edge constraints."""
     return ", ".join(f"{f}: ${f}" for f in fields)
+
+
+def component_labels(merged_labels: list[str]) -> str:
+    """Convert merged labels into the labels of their extracted and rule components.
+
+    Args:
+        merged_labels: Merged class names, e.g. `["MergedPerson"]`
+
+    Returns:
+        Pipe-delimited extracted and rule class names sharing their stem types,
+        e.g. `ExtractedPerson|AdditivePerson|SubtractivePerson|PreventivePerson`
+    """
+    stem_types = {MERGED_MODEL_CLASSES_BY_NAME[name].stemType for name in merged_labels}
+    return "|".join(
+        name
+        for name, model in chain(
+            EXTRACTED_MODEL_CLASSES_BY_NAME.items(), RULE_MODEL_CLASSES_BY_NAME.items()
+        )
+        if model.stemType in stem_types
+    )
 
 
 class Query:
@@ -93,12 +115,15 @@ class QueryBuilder(BaseConnector):
             ensure_prefix=ensure_prefix,
             ensure_postfix=ensure_postfix,
             render_constraints=render_constraints,
+            component_labels=component_labels,
         )
         self._env.globals.update(
+            any_additive_label="|".join(ADDITIVE_MODEL_CLASSES_BY_NAME),
             any_extracted_label="|".join(EXTRACTED_MODEL_CLASSES_BY_NAME),
             any_merged_label="|".join(MERGED_MODEL_CLASSES_BY_NAME),
             any_nested_label="|".join(NESTED_MODEL_CLASSES_BY_NAME),
             any_rule_label="|".join(RULE_MODEL_CLASSES_BY_NAME),
+            any_subtractive_label="|".join(SUBTRACTIVE_MODEL_CLASSES_BY_NAME),
             any_extracted_or_rule_label="|".join(
                 chain(EXTRACTED_MODEL_CLASSES_BY_NAME, RULE_MODEL_CLASSES_BY_NAME)
             ),

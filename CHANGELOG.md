@@ -37,6 +37,21 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Security
 
+## [4.11.0] - 2026-12-03
+
+### Changes
+
+- narrow full text search hits to the components of the requested entity types
+  before resolving their merged items, so typed searches skip hits of other types
+- anchor `hadPrimarySource` reference filters on the referenced primary source instead
+  of scanning all items, taking in items with rules when filtering for mex-editor
+- skip the per-item reference check when the anchoring filter is the only one
+
+### Fixed
+
+- stop re-running language detection on every read of texts stored without a language:
+  nested nodes now always return `language` (null if unset), saving ~6ms per text
+
 ## [4.10.0] - 2026-12-02
 
 ### Added
