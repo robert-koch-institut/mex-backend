@@ -3013,19 +3013,25 @@ def _supersede(
     stable_target_id: Identifier,
     superseded_by: Identifier,
 ) -> None:
-    """Turn the given merged item into a tombstone pointing at the other item."""
-    deque(
-        graph.ingest_items(
-            [
-                OrganizationalUnitRuleSetResponse(
-                    additive=AdditiveOrganizationalUnit(
-                        supersededBy=MergedOrganizationalUnitIdentifier(superseded_by),
-                    ),
-                    stableTargetId=MergedOrganizationalUnitIdentifier(stable_target_id),
-                )
-            ]
+    """Turn the given merged item into a tombstone pointing at the other item.
+
+    Ingesting `supersededBy` is reserved for merging, so this writes the tombstone
+    with the same unguarded ingestion the merging operation uses.
+    """
+    with (
+        graph.driver.session(default_access_mode=WRITE_ACCESS) as session,
+        session.begin_transaction() as tx,
+    ):
+        graph._run_ingest_in_transaction(
+            tx,
+            OrganizationalUnitRuleSetResponse(
+                additive=AdditiveOrganizationalUnit(
+                    supersededBy=MergedOrganizationalUnitIdentifier(superseded_by),
+                ),
+                stableTargetId=MergedOrganizationalUnitIdentifier(stable_target_id),
+            ),
         )
-    )
+        tx.commit()
 
 
 @pytest.mark.integration
