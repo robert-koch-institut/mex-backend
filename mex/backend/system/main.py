@@ -1,12 +1,13 @@
 from importlib.metadata import version
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from fastapi.responses import PlainTextResponse
 
 from mex.backend.cache import get_cache_connector
-from mex.backend.graph.connector import get_graph_status
+from mex.backend.graph.connector import GraphConnector, get_graph_status
+from mex.backend.security import has_admin_access
 from mex.common.connector import CONNECTOR_STORE
-from mex.common.models import VersionStatus
+from mex.common.models import Status, VersionStatus
 
 router = APIRouter()
 
@@ -56,3 +57,20 @@ def get_prometheus_metrics() -> str:
             for key, value in CONNECTOR_STORE.metrics().items()
         )
     )
+
+
+@router.delete(
+    "/_system/graph",
+    dependencies=[Depends(has_admin_access)],
+    tags=["system"],
+)
+def flush_graph_database() -> Status:
+    """Flush all data, constraints and indexes from the graph database.
+
+    This is irreversible and therefore requires an API key with admin access.
+    """
+    connector = GraphConnector.get()
+    connector.flush()
+    connector.close()
+    CONNECTOR_STORE.pop(GraphConnector)
+    return Status(status="ok")

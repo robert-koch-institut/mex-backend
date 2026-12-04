@@ -66,6 +66,7 @@ def settings(
             {
                 "read": ["read_key"],
                 "write": ["write_key"],
+                "admin": ["admin_key"],
             }
         ),
     )
@@ -118,6 +119,13 @@ def client() -> TestClient:
 def client_with_api_key_write_permission(client: TestClient) -> TestClient:
     """Return a fastAPI test client with write permission initialized with our app."""
     client.headers.update({"X-API-Key": "write_key"})
+    return client
+
+
+@pytest.fixture
+def client_with_api_key_admin_permission(client: TestClient) -> TestClient:
+    """Return a fastAPI test client with admin permission initialized with our app."""
+    client.headers.update({"X-API-Key": "admin_key"})
     return client
 
 

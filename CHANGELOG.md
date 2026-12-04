@@ -9,9 +9,20 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
+- `admin` access level in `MEX_BACKEND_API_KEY_DATABASE`, admin keys may also write
+  and read
+- `DELETE /_system/graph` in the main backend, requires an API key with `admin` access
+- testing backend's `DELETE /_system/graph` also accepts an API key with `admin`
+  access, without requiring `MEX_DEBUG`
+
 ### Changes
 
+- `GraphConnector.flush` no longer requires `MEX_DEBUG`, callers have to authorize it
+
 ### Deprecated
+
+- flushing the graph in the testing backend with a `write` key and `MEX_DEBUG`, use an
+  API key with `admin` access instead (such responses carry a `Deprecation` header)
 
 ### Removed
 

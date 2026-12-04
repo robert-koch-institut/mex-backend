@@ -802,26 +802,21 @@ class GraphConnector(BaseConnector):
     def flush(self) -> None:
         """Flush the database by deleting all nodes, constraints and indexes.
 
-        This operation only executes when debug mode is enabled in settings.
         Completely wipes the Neo4j database including all data, constraints,
-        and indexes. Used for testing and development cleanup.
+        and indexes. Callers are responsible for authorizing this, e.g. the
+        `DELETE /_system/graph` endpoints require an admin key or debug mode.
         """
-        settings = BackendSettings.get()
-        if settings.debug is True:
-            # the schema will be wiped along with the data, so the next connector
-            # that gets constructed needs to seed constraints and indexes again
-            GraphConnector._schema_seeded = False
-            with self.driver.session(default_access_mode=WRITE_ACCESS) as session:
-                session.run("MATCH (n) DETACH DELETE n;")
-                constraints = session.run("SHOW ALL CONSTRAINTS;")
-                for row in constraints.to_eager_result().records:
-                    session.run(f"DROP CONSTRAINT {row['name']};")
-                indexes = session.run("SHOW ALL INDEXES;")
-                for row in indexes.to_eager_result().records:
-                    session.run(f"DROP INDEX {row['name']};")
-        else:
-            msg = "database flush was attempted outside of debug mode"
-            raise MExError(msg)
+        # the schema will be wiped along with the data, so the next connector
+        # that gets constructed needs to seed constraints and indexes again
+        GraphConnector._schema_seeded = False
+        with self.driver.session(default_access_mode=WRITE_ACCESS) as session:
+            session.run("MATCH (n) DETACH DELETE n;")
+            constraints = session.run("SHOW ALL CONSTRAINTS;")
+            for row in constraints.to_eager_result().records:
+                session.run(f"DROP CONSTRAINT {row['name']};")
+            indexes = session.run("SHOW ALL INDEXES;")
+            for row in indexes.to_eager_result().records:
+                session.run(f"DROP INDEX {row['name']};")
 
     def flush_data(self) -> None:
         """Flush the database by deleting all nodes, keeping the schema intact.

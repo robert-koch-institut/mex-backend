@@ -15,13 +15,14 @@ from mex.backend.cache import (
 from mex.backend.types import CacheConnectorType
 from mex.common.models import VersionStatus
 from mex.common.testing import Joker
+from tests.conftest import get_graph
 
 if TYPE_CHECKING:
     from fastapi.testclient import TestClient
     from pytest import MonkeyPatch
 
     from mex.backend.settings import BackendSettings
-    from tests.conftest import MockedGraph
+    from tests.conftest import DummyData, MockedGraph
 
 
 @pytest.fixture
@@ -181,3 +182,46 @@ def test_prometheus_metrics_for_memory_cache(
         "memory_cache_connector_keyspace_hits_total": ("counter", 1),
         "memory_cache_connector_keyspace_misses_total": ("counter", 1),
     }
+
+
+def test_flush_graph_database_unauthorized(client: TestClient) -> None:
+    response = client.delete("/v0/_system/graph")
+    assert response.status_code == status.HTTP_401_UNAUTHORIZED, response.text
+    assert response.json() == {"detail": "Not authenticated"}
+
+
+@pytest.mark.parametrize(
+    "client_fixture",
+    ["client_with_api_key_read_permission", "client_with_api_key_write_permission"],
+)
+def test_flush_graph_database_forbidden(
+    client_fixture: str,
+    request: pytest.FixtureRequest,
+    mocked_graph: MockedGraph,
+) -> None:
+    client: TestClient = request.getfixturevalue(client_fixture)
+    response = client.delete("/v0/_system/graph")
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.text
+    assert response.json() == {"detail": "Unauthorized API Key."}
+    assert mocked_graph.call_args_list == []
+
+
+@pytest.mark.integration
+def test_flush_graph_database(
+    client_with_api_key_admin_permission: TestClient,
+    loaded_dummy_data: DummyData,
+) -> None:
+    dummy_identifiers = {
+        str(loaded_dummy_data["activity_1"].identifier),
+        str(loaded_dummy_data["unit_1"].identifier),
+    }
+    graph_identifiers = {node.get("identifier") for node in get_graph()}
+    assert dummy_identifiers <= graph_identifiers
+
+    response = client_with_api_key_admin_permission.delete("/v0/_system/graph")
+    assert response.status_code == status.HTTP_200_OK, response.text
+    assert response.json() == {"status": "ok"}
+
+    # the next connector re-seeds the primary sources, but the dummy data is gone
+    graph_identifiers = {node.get("identifier") for node in get_graph()}
+    assert dummy_identifiers.isdisjoint(graph_identifiers)
