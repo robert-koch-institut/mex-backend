@@ -112,3 +112,25 @@ def test_database_is_seeded() -> None:
             "value": "MEx",
         },
     ]
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "payload"),
+    [
+        ("/v0/extracted-item/_search", {}),
+        ("/v0/merged-item/_search", {}),
+        ("/v0/preview-item/_search", {}),
+        ("/v0/publishable-merged-item/_search", {"publishingTarget": "invenio"}),
+        ("/v0/rule-item/_search", {}),
+    ],
+)
+@pytest.mark.integration
+def test_advanced_search_accepts_null_query(
+    client_with_api_key_read_permission: TestClient,
+    endpoint: str,
+    payload: dict[str, str],
+) -> None:
+    response = client_with_api_key_read_permission.post(
+        endpoint, json={"q": None, **payload}
+    )
+    assert response.status_code == status.HTTP_200_OK, response.text
