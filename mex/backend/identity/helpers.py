@@ -2,7 +2,7 @@ from typing import TYPE_CHECKING
 
 from mex.backend.cache import get_cache_connector
 
-if TYPE_CHECKING:  # pragma: no cover
+if TYPE_CHECKING:
     from mex.common.identity import Identity
 
 
