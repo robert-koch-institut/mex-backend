@@ -4,7 +4,8 @@ from unittest.mock import Mock
 import pytest
 from starlette import status
 
-from mex.backend.rules.helpers import update_and_get_rule_set
+from mex.backend.merged.helpers import merge_items_in_graph
+from mex.backend.rules.helpers import get_rule_set_from_graph, update_and_get_rule_set
 from mex.common.merged.main import create_merged_item
 from mex.common.models import (
     MEX_EDITOR_PRIMARY_SOURCE_STABLE_TARGET_ID,
@@ -1283,3 +1284,23 @@ def test_merge_items_precondition_error(
     )
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.text
     assert "same_merged_type" in response.text
+
+
+@pytest.mark.integration
+def test_delete_merged_item_of_superseded_item(
+    client_with_api_key_write_permission: TestClient,
+    loaded_dummy_data: DummyData,
+) -> None:
+    goner_id = loaded_dummy_data["organization_1"].stableTargetId
+    keeper_id = loaded_dummy_data["organization_2"].stableTargetId
+    merge_items_in_graph(goner_id, keeper_id)
+
+    response = client_with_api_key_write_permission.delete(
+        f"/v0/merged-item/{goner_id}?includeRuleSet=true"
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.text
+    assert f"was merged into {keeper_id}" in response.text
+    tombstone = get_rule_set_from_graph(goner_id)
+    assert tombstone
+    assert tombstone.additive.supersededBy == keeper_id

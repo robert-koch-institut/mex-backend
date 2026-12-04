@@ -712,6 +712,24 @@ FOREACH (_ IN CASE WHEN lock_node IS NULL THEN [] ELSE [1] END |
     )
 
 
+def test_fetch_superseded_items(query_builder: QueryBuilder) -> None:
+    query = query_builder.fetch_superseded_items()
+    assert (
+        query.render()
+        == """\
+UNWIND $identifiers AS lock_identifier
+WITH DISTINCT lock_identifier ORDER BY lock_identifier
+OPTIONAL MATCH (merged:MergedPerson|MergedVariable|MergedDistribution {identifier: lock_identifier})
+FOREACH (_ IN CASE WHEN merged IS NULL THEN [] ELSE [1] END |
+   SET merged._lock = true
+   REMOVE merged._lock
+)
+WITH merged WHERE merged IS NOT NULL
+MATCH (merged)<-[:stableTargetId]-(:AdditivePerson|AdditiveVariable|AdditiveDistribution)-[:supersededBy]->(keeper:MergedPerson|MergedVariable|MergedDistribution)
+RETURN collect({identifier: merged.identifier, supersededBy: keeper.identifier}) AS superseded;"""
+    )
+
+
 def test_check_merge_preconditions(query_builder: QueryBuilder) -> None:
     query = query_builder.check_merge_preconditions()
     assert (

@@ -1174,7 +1174,7 @@ def test_update_rule_set_of_superseded_item(
         },
     )
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.text
-    assert f"item was merged into {keeper_id}" in response.text
+    assert f"was merged into {keeper_id}, edit that item instead" in response.text
     rule_set = get_rule_set_from_graph(goner_id)
     assert rule_set
     assert rule_set.additive.supersededBy == keeper_id

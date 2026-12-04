@@ -26,6 +26,7 @@ from mex.backend.graph.exceptions import (
     IncompatibleVersionError,
     IngestionError,
     MergingError,
+    SupersededItemError,
 )
 from mex.backend.graph.models import (
     MEX_EDITOR_PRIMARY_SOURCE,
@@ -38,6 +39,7 @@ from mex.backend.graph.query import Query, QueryBuilder
 from mex.backend.graph.transform import (
     expand_references_in_search_result,
     get_error_details_from_neo4j_error,
+    get_referenced_identifiers,
     redirect_references,
     transform_model_into_ingest_data,
     transform_reference_filters_to_raw_fields,
@@ -597,6 +599,86 @@ class GraphConnector(BaseConnector):
         )
         return bool(result["exists"])
 
+    @staticmethod
+    def _split_into_components(
+        model: AnyExtractedModel
+        | AnyRuleSetResponse
+        | ExtractedPrimarySourceWithHardcodedIdentifiers,
+    ) -> list[
+        AnyExtractedModel
+        | ExtractedPrimarySourceWithHardcodedIdentifiers
+        | AnyRuleModel
+    ]:
+        """Split a model into the extracted or rule items that are ingested."""
+        if isinstance(model, AnyRuleSetResponse):
+            return [
+                model.additive,
+                model.subtractive,
+                model.preventive,
+                model.workflow,
+            ]
+        return [model]
+
+    def _check_not_superseded_tx(
+        self,
+        tx: Transaction,
+        model: AnyExtractedModel
+        | AnyRuleSetResponse
+        | ExtractedPrimarySourceWithHardcodedIdentifiers,
+    ) -> None:
+        """Raise an error when ingesting the model would bypass the merging operation.
+
+        Only the merging operation may set `supersededBy`, edit a merged item that was
+        merged away or point references at one, so every other ingestion is checked.
+
+        Args:
+            tx: Open transaction to run the query in
+            model: Extracted model or rule set response about to be ingested
+
+        Raises:
+            SupersededItemError: When the model sets `supersededBy`, belongs to a
+                superseded merged item or references one
+        """
+        if (
+            isinstance(model, AnyRuleSetResponse)
+            and model.additive.supersededBy is not None
+        ):
+            msg = "supersededBy can only be set by merging items"
+            raise SupersededItemError(msg)
+        target_id = str(model.stableTargetId)
+        identifiers = [
+            target_id,
+            *(
+                identifier
+                for item in self._split_into_components(model)
+                for identifier in get_referenced_identifiers(item)
+            ),
+        ]
+        query_builder = QueryBuilder.get()
+        result = self._run(
+            query_builder.fetch_superseded_items(),
+            tx=tx,
+            identifiers=identifiers,
+        )
+        superseded = {
+            str(item["identifier"]): str(item["supersededBy"])
+            for item in result.one()["superseded"]
+        }
+        if not superseded:
+            return
+        errors = []
+        if keeper := superseded.pop(target_id, None):
+            errors.append(
+                f"{model.entityType}(stableTargetId='{target_id}', ...) cannot be "
+                f"edited, because it was merged into {keeper}, edit that item instead"
+            )
+        errors.extend(
+            f"{identifier} cannot be referenced, because it was merged into "
+            f"{keeper}, reference that item instead"
+            for identifier, keeper in sorted(superseded.items())
+        )
+        raise SupersededItemError(". ".join(errors))
+
     def _run_ingest_in_transaction(
         self,
         tx: Transaction,
@@ -606,6 +688,9 @@ class GraphConnector(BaseConnector):
         stable_target_id: str | None = None,
     ) -> None:
         """Ingest a single item in a database transaction.
+
+        This does not guard superseded merged items, see `_check_not_superseded_tx`,
+        because the merging operation is the one writer allowed to touch them.
 
         Args:
             tx: Open transaction to run the queries in
@@ -618,21 +703,7 @@ class GraphConnector(BaseConnector):
         """
         query_builder = QueryBuilder.get()
         target_id = stable_target_id or str(model.stableTargetId)
-        if isinstance(model, AnyRuleSetResponse):
-            items_to_ingest: list[
-                AnyExtractedModel
-                | ExtractedPrimarySourceWithHardcodedIdentifiers
-                | AnyRuleModel
-            ] = [
-                model.additive,
-                model.subtractive,
-                model.preventive,
-                model.workflow,
-            ]
-        else:
-            items_to_ingest = [model]
-
-        for item in items_to_ingest:
+        for item in self._split_into_components(model):
             query = query_builder.get_ingest_query_for_entity_type(item.entityType)
             data_in = transform_model_into_ingest_data(item, stable_target_id=target_id)
             tx_result = tx.run(query, data=data_in.model_dump())
@@ -671,6 +742,7 @@ class GraphConnector(BaseConnector):
                     },
                 ) as tx:
                     try:
+                        self._check_not_superseded_tx(tx, model)
                         self._run_ingest_in_transaction(tx, model)
                     except Neo4jError as error:
                         tx.rollback()

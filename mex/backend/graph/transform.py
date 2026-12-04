@@ -212,6 +212,29 @@ def redirect_references[ModelT: AnyExtractedModel | AnyRuleModel](
     return cast("ModelT", type(model).model_validate({**model.model_dump(), **updates}))
 
 
+def get_referenced_identifiers(
+    model: AnyExtractedModel
+    | ExtractedPrimarySourceWithHardcodedIdentifiers
+    | AnyRuleModel,
+) -> list[str]:
+    """Collect the identifiers of all merged items the given model references.
+
+    Args:
+        model: Extracted or rule model whose references to collect
+
+    Returns:
+        Identifiers of referenced merged items, excluding its own stable target id
+    """
+    ref_fields = set(REFERENCE_FIELDS_BY_CLASS_NAME[model.entityType]) - {
+        "stableTargetId"
+    }
+    return [
+        str(value)
+        for field in sorted(ref_fields)
+        for value in ensure_list(getattr(model, field))
+    ]
+
+
 def get_graph_rel_id(rel: GraphRel) -> tuple[str, int]:
     """Returns a string uniquely identifying the GraphRel."""
     return rel["edgeLabel"], cast("int", rel["edgeProps"]["position"])

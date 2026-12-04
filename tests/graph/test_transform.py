@@ -8,6 +8,7 @@ from mex.backend.graph.transform import (
     _SearchResultReference,
     expand_references_in_search_result,
     get_error_details_from_neo4j_error,
+    get_referenced_identifiers,
     redirect_references,
     transform_reference_filters_to_raw_fields,
     transform_reference_filters_to_raw_filters,
@@ -332,3 +333,23 @@ def test_redirect_references_keeps_computed_fields_of_extracted_items() -> None:
     assert redirected.stableTargetId == activity.stableTargetId
     assert redirected.contact == [KEEPER]
     assert redirected.responsibleUnit == [KEEPER]
+
+
+def test_get_referenced_identifiers() -> None:
+    rule = AdditiveOrganizationalUnit(parentUnit=GONER, unitOf=[KEEPER, OTHER])
+
+    assert get_referenced_identifiers(rule) == [GONER, KEEPER, OTHER]
+
+
+def test_get_referenced_identifiers_skips_stable_target_id() -> None:
+    activity = ExtractedActivity(
+        hadPrimarySource=OTHER,
+        identifierInPrimarySource="a-1",
+        contact=[GONER],
+        responsibleUnit=[KEEPER],
+        title=[{"value": "Aktivität"}],
+    )
+
+    assert sorted(get_referenced_identifiers(activity)) == sorted(
+        [GONER, OTHER, KEEPER]
+    )

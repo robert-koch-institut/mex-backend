@@ -23,10 +23,17 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - merging leaves the goner behind as a tombstone whose only value is `supersededBy`;
   tombstones are returned by merged-item, preview-item and publishable-merged-item
   search and get endpoints, consumers can tell them apart by `supersededBy`
+- superseded merged items can no longer be edited: `POST /ingest`, `PUT /rule-set`,
+  `DELETE /rule-set` and `DELETE /merged-item` reject them with a 400 error
+- superseded merged items can no longer be referenced: `POST /ingest`, `POST /rule-set`
+  and `PUT /rule-set` reject items that point at them with a 400 error
+- `supersededBy` can only be set by `POST /merge`, every other endpoint rejects it
 
 ### Deprecated
 
 ### Removed
+
+- removed the one-off workflow migration scripts
 
 ### Fixed
 

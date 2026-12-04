@@ -6,6 +6,8 @@ from pytest import MonkeyPatch
 from starlette import status
 
 from mex.backend.graph.connector import GraphConnector
+from mex.backend.merged.helpers import merge_items_in_graph
+from mex.backend.rules.helpers import get_rule_set_from_graph
 from mex.common.models import (
     MEX_PRIMARY_SOURCE_STABLE_TARGET_ID,
     ActivityRuleSetResponse,
@@ -14,12 +16,14 @@ from mex.common.models import (
     AnyExtractedModel,
     AnyRuleSetResponse,
     ExtractedContactPoint,
+    ExtractedOrganizationalUnit,
     ExtractedPerson,
+    OrganizationRuleSetResponse,
     PersonRuleSetResponse,
     SubtractiveActivity,
     SubtractivePerson,
 )
-from mex.common.types import Text
+from mex.common.types import MergedOrganizationIdentifier, Text
 from tests.conftest import DummyData, get_graph
 
 if TYPE_CHECKING:
@@ -1481,5 +1485,85 @@ def test_ingest_mocked(
     monkeypatch.setattr(GraphConnector, "ingest_items", MagicMock())
     response = client_with_api_key_write_permission.post(
         "/v0/ingest", json={"items": list(dummy_data.values())}
+    )
+    assert response.status_code == status.HTTP_204_NO_CONTENT, response.text
+
+
+@pytest.mark.integration
+def test_ingest_rejects_superseded_by(
+    client_with_api_key_write_permission: TestClient,
+    loaded_dummy_data: DummyData,
+) -> None:
+    goner_id = loaded_dummy_data["organization_1"].stableTargetId
+    keeper_id = loaded_dummy_data["organization_2"].stableTargetId
+    rule_set = OrganizationRuleSetResponse(
+        stableTargetId=MergedOrganizationIdentifier(goner_id),
+        additive={"supersededBy": keeper_id},
+    )
+
+    response = client_with_api_key_write_permission.post(
+        "/v0/ingest", json={"items": [rule_set.model_dump(mode="json")]}
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.text
+    assert "supersededBy can only be set by merging items" in response.text
+    assert get_rule_set_from_graph(goner_id) is None
+
+
+@pytest.mark.integration
+def test_ingest_rejects_rule_set_of_superseded_item(
+    client_with_api_key_write_permission: TestClient,
+    loaded_dummy_data: DummyData,
+) -> None:
+    goner_id = loaded_dummy_data["organization_1"].stableTargetId
+    keeper_id = loaded_dummy_data["organization_2"].stableTargetId
+    merge_items_in_graph(goner_id, keeper_id)
+    rule_set = OrganizationRuleSetResponse(
+        stableTargetId=MergedOrganizationIdentifier(goner_id),
+        additive={"officialName": [{"value": "Resurrected"}]},
+    )
+
+    response = client_with_api_key_write_permission.post(
+        "/v0/ingest", json={"items": [rule_set.model_dump(mode="json")]}
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.text
+    assert f"was merged into {keeper_id}, edit that item instead" in response.text
+    # the tombstone is left untouched
+    tombstone = get_rule_set_from_graph(goner_id)
+    assert isinstance(tombstone, OrganizationRuleSetResponse)
+    assert tombstone.additive.supersededBy == keeper_id
+    assert tombstone.additive.officialName == []
+
+
+@pytest.mark.integration
+def test_ingest_rejects_reference_to_superseded_item(
+    client_with_api_key_write_permission: TestClient,
+    loaded_dummy_data: DummyData,
+) -> None:
+    goner_id = loaded_dummy_data["organization_1"].stableTargetId
+    keeper_id = loaded_dummy_data["organization_2"].stableTargetId
+    merge_items_in_graph(goner_id, keeper_id)
+    unit = ExtractedOrganizationalUnit(
+        identifierInPrimarySource="new-unit",
+        hadPrimarySource=loaded_dummy_data["primary_source_1"].stableTargetId,
+        name=[Text(value="New Unit")],
+        unitOf=[goner_id],
+    )
+
+    response = client_with_api_key_write_permission.post(
+        "/v0/ingest", json={"items": [unit.model_dump(mode="json")]}
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.text
+    assert (
+        f"{goner_id} cannot be referenced, because it was merged into {keeper_id}"
+        in response.text
+    )
+
+    # referencing the keeper instead works
+    unit = unit.model_copy(update={"unitOf": [keeper_id]})
+    response = client_with_api_key_write_permission.post(
+        "/v0/ingest", json={"items": [unit.model_dump(mode="json")]}
     )
     assert response.status_code == status.HTTP_204_NO_CONTENT, response.text

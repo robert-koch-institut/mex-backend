@@ -5,8 +5,11 @@ from pydantic import Field
 from pydantic_core import ValidationError
 
 from mex.backend.graph.connector import GraphConnector
-from mex.backend.graph.exceptions import InconsistentGraphError, NoResultFoundError
-from mex.backend.rules.exceptions import SupersededByError
+from mex.backend.graph.exceptions import (
+    InconsistentGraphError,
+    NoResultFoundError,
+    SupersededItemError,
+)
 from mex.backend.rules.transform import transform_raw_rule_set_to_rule_set_response
 from mex.common.logging import logger
 from mex.common.models import (
@@ -74,14 +77,7 @@ def create_and_get_rule_set(
     rule_set: AnyRuleSetRequest,
     stable_target_id: Identifier | None = None,
 ) -> AnyRuleSetResponse:
-    """Merge a rule set into the graph and read it back.
-
-    Raises:
-        SupersededByError: When the rule set tries to set `supersededBy`
-    """
-    if rule_set.additive.supersededBy is not None:
-        msg = "supersededBy can only be set by merging items"
-        raise SupersededByError(msg)
+    """Merge a rule set into the graph and read it back."""
     if stable_target_id is None:
         stable_target_id = Identifier.generate()
 
@@ -115,12 +111,19 @@ def get_rule_set_from_graph(
     return None
 
 
-def _ensure_not_superseded(stable_target_id: Identifier) -> None:
-    """Raise if the item was merged into another, so its tombstone stays intact."""
+def ensure_not_superseded(stable_target_id: Identifier) -> None:
+    """Raise if the item was merged into another, so its tombstone stays intact.
+
+    Ingesting rule sets is guarded by the graph connector already, this is for
+    deleting, which does not go through ingestion.
+
+    Raises:
+        SupersededItemError: When the item was merged into another item
+    """
     rule_set = get_rule_set_from_graph(stable_target_id)
     if rule_set and (keeper := rule_set.additive.supersededBy):
-        msg = f"item was merged into {keeper}, edit that item instead"
-        raise SupersededByError(msg)
+        msg = f"{stable_target_id} was merged into {keeper}, edit that item instead"
+        raise SupersededItemError(msg)
 
 
 def update_and_get_rule_set(
@@ -134,13 +137,12 @@ def update_and_get_rule_set(
     ):
         msg = "no merged item found for given identifier and type"
         raise NoResultFoundError(msg)
-    _ensure_not_superseded(stable_target_id)
     return create_and_get_rule_set(rule_set, stable_target_id)
 
 
 def delete_rule_set_from_graph(stable_target_id: Identifier) -> None:
     """Delete a rule-set by stableTargetId from the graph."""
-    _ensure_not_superseded(stable_target_id)
+    ensure_not_superseded(stable_target_id)
     connector = GraphConnector.get()
     result = connector.delete_rule_set(stable_target_id)
     record = result.one_or_none()

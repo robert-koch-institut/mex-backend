@@ -18,6 +18,7 @@ from mex.backend.graph.exceptions import (
     IncompatibleVersionError,
     IngestionError,
     MergingError,
+    SupersededItemError,
 )
 from mex.backend.graph.models import IngestParams, RawReferenceFilter
 from mex.backend.graph.query import Query
@@ -48,6 +49,7 @@ from mex.common.types import (
     Identifier,
     MergedOrganizationalUnitIdentifier,
     MergedOrganizationIdentifier,
+    MergedPrimarySourceIdentifier,
     Text,
     TextLanguage,
     Validation,
@@ -238,6 +240,7 @@ def test_seed_indices_excludes_preview_models(
 @pytest.mark.usefixtures("mocked_query_class")
 def test_mocked_graph_seed_data(mocked_graph: MockedGraph) -> None:
     mocked_graph.side_effect = [
+        [{"superseded": []}],
         [
             {
                 "identifier": "00000000000001",
@@ -265,6 +268,7 @@ def test_mocked_graph_seed_data(mocked_graph: MockedGraph) -> None:
                 },
             }
         ],
+        [{"superseded": []}],
         [
             {
                 "identifier": "00000000000003",
@@ -297,6 +301,10 @@ def test_mocked_graph_seed_data(mocked_graph: MockedGraph) -> None:
     graph._seed_data()
 
     assert mocked_graph.call_args_list[0] == call(
+        call("fetch_superseded_items"),
+        {"identifiers": ["00000000000000", "00000000000000"]},
+    )
+    assert mocked_graph.call_args_list[1] == call(
         call(
             "merge_item",
             params=IngestParams(
@@ -2170,22 +2178,140 @@ def test_mocked_graph_ingests_rule_set(
     organizational_unit_rule_set_ingest_result: list[list[dict[str, Any]]],
     organizational_unit_rule_set_ingest_call_expectation: list[Any],
 ) -> None:
-    mocked_graph.side_effect = organizational_unit_rule_set_ingest_result
+    mocked_graph.side_effect = [
+        [{"superseded": []}],
+        *organizational_unit_rule_set_ingest_result,
+    ]
 
     graph = GraphConnector.get()
-    deque(graph.ingest_items([dummy_data["unit_2_rule_set"]]))
+    rule_set = dummy_data["unit_2_rule_set"]
+    deque(graph.ingest_items([rule_set]))
 
-    assert (
-        mocked_graph.call_args_list
-        == organizational_unit_rule_set_ingest_call_expectation
+    assert mocked_graph.call_args_list == [
+        call(
+            call("fetch_superseded_items"),
+            {
+                "identifiers": [
+                    str(rule_set.stableTargetId),
+                    str(rule_set.additive.parentUnit),
+                ]
+            },
+        ),
+        *organizational_unit_rule_set_ingest_call_expectation,
+    ]
+
+
+def test_mocked_graph_ingest_rejects_superseded_by(
+    mocked_graph: MockedGraph,
+) -> None:
+    rule_set = OrganizationRuleSetResponse(
+        stableTargetId=MergedOrganizationIdentifier("goneritem00000"),
+        additive=AdditiveOrganization(
+            supersededBy=MergedOrganizationIdentifier("keeperitem0000")
+        ),
     )
+    graph = GraphConnector.get()
+
+    with pytest.raises(
+        SupersededItemError, match="supersededBy can only be set by merging items"
+    ):
+        deque(graph.ingest_items([rule_set]))
+
+    # nothing was written, not even the check for superseded items ran
+    assert mocked_graph.call_args_list == []
+
+
+@pytest.mark.usefixtures("mocked_query_class")
+def test_mocked_graph_ingest_rejects_superseded_target(
+    mocked_graph: MockedGraph,
+) -> None:
+    mocked_graph.side_effect = [
+        [
+            {
+                "superseded": [
+                    {"identifier": "goneritem00000", "supersededBy": "keeperitem0000"}
+                ]
+            }
+        ],
+    ]
+    rule_set = OrganizationRuleSetResponse(
+        stableTargetId=MergedOrganizationIdentifier("goneritem00000"),
+    )
+    graph = GraphConnector.get()
+
+    with pytest.raises(
+        SupersededItemError,
+        match=re.escape(
+            "OrganizationRuleSetResponse(stableTargetId='goneritem00000', ...) cannot be "
+            "edited, because it was merged into keeperitem0000, edit that item instead"
+        ),
+    ):
+        deque(graph.ingest_items([rule_set]))
+
+    # only the check ran, nothing was ingested
+    assert mocked_graph.call_args_list == [
+        call(call("fetch_superseded_items"), {"identifiers": ["goneritem00000"]})
+    ]
+
+
+@pytest.mark.usefixtures("mocked_query_class")
+def test_mocked_graph_ingest_rejects_superseded_references(
+    mocked_graph: MockedGraph,
+) -> None:
+    mocked_graph.side_effect = [
+        [
+            {
+                "superseded": [
+                    {"identifier": "goneritem00002", "supersededBy": "keeperitem0000"},
+                    {"identifier": "goneritem00001", "supersededBy": "keeperitem0000"},
+                ]
+            }
+        ],
+    ]
+    unit = ExtractedOrganizationalUnit(
+        identifierInPrimarySource="unit",
+        hadPrimarySource=MergedPrimarySourceIdentifier("primarysource0"),
+        name=[Text(value="Unit")],
+        parentUnit=MergedOrganizationalUnitIdentifier("goneritem00001"),
+        unitOf=[
+            MergedOrganizationIdentifier("goneritem00002"),
+            MergedOrganizationIdentifier("otheritem00000"),
+        ],
+    )
+    graph = GraphConnector.get()
+
+    with pytest.raises(
+        SupersededItemError,
+        match=re.escape(
+            "goneritem00001 cannot be referenced, because it was merged into keeperitem0000, "
+            "reference that item instead. "
+            "goneritem00002 cannot be referenced, because it was merged into keeperitem0000, "
+            "reference that item instead"
+        ),
+    ):
+        deque(graph.ingest_items([unit]))
+
+    assert mocked_graph.call_args_list == [
+        call(
+            call("fetch_superseded_items"),
+            {
+                "identifiers": [
+                    str(unit.stableTargetId),
+                    "primarysource0",
+                    "goneritem00001",
+                    "goneritem00002",
+                    "otheritem00000",
+                ]
+            },
+        )
+    ]
 
 
 def test_mocked_graph_ingests_extracted_models(
     mocked_graph: MockedGraph,
     dummy_data: DummyData,
 ) -> None:
-    mocked_graph.side_effect = [
+    ingest_results: list[list[dict[str, Any]]] = [
         [
             {
                 "identifier": dummy_data["primary_source_1"].identifier,
@@ -2534,12 +2660,19 @@ def test_mocked_graph_ingests_extracted_models(
             }
         ],
     ]
+    # every ingestion is preceded by the check for superseded merged items
+    no_superseded: list[dict[str, Any]] = [{"superseded": []}]
+    mocked_graph.side_effect = [
+        result
+        for ingest_result in ingest_results
+        for result in (no_superseded, ingest_result)
+    ]
     graph = GraphConnector.get()
     extracted_models = [
         v for v in dummy_data.values() if isinstance(v, AnyExtractedModel)
     ]
     deque(graph.ingest_items(extracted_models))
-    assert len(mocked_graph.call_args_list) == len(extracted_models)
+    assert len(mocked_graph.call_args_list) == 2 * len(extracted_models)
 
 
 @pytest.mark.integration
