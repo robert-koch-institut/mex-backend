@@ -17,9 +17,13 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Fixed
 
-- accept `q: null` in the body of advanced `_search` endpoints instead of raising 422
-
 ### Security
+
+## [4.11.1] - 2026-12-04
+
+### Fixed
+
+- accept `q: null` in the body of advanced `_search` endpoints instead of raising 422
 
 ## [4.11.0] - 2026-12-03
 
