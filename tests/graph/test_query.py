@@ -756,18 +756,21 @@ RETURN
     )
 
 
-def test_count_merge_leftovers(query_builder: QueryBuilder) -> None:
-    query = query_builder.count_merge_leftovers()
+def test_check_merge_postconditions(query_builder: QueryBuilder) -> None:
+    query = query_builder.check_merge_postconditions()
     assert (
         query.render()
         == """\
-MATCH (goner:MergedPerson|MergedVariable|MergedDistribution {identifier: $goner_identifier})
-RETURN COUNT {
-   MATCH (source:ExtractedPerson|ExtractedVariable|ExtractedDistribution|AdditivePerson|AdditiveVariable|AdditiveDistribution)-[]->(goner)
-   WHERE NOT (
-      source:AdditivePerson|AdditiveVariable|AdditiveDistribution AND EXISTS { (source)-[:stableTargetId]->(goner) }
-   )
-} AS leftover_count;"""
+OPTIONAL MATCH (goner:MergedPerson|MergedVariable|MergedDistribution {identifier: $goner_identifier})
+RETURN
+   CASE WHEN goner IS NOT NULL THEN
+      NOT EXISTS {
+         MATCH (source:ExtractedPerson|ExtractedVariable|ExtractedDistribution|AdditivePerson|AdditiveVariable|AdditiveDistribution)-[]->(goner)
+         WHERE NOT (
+            source:AdditivePerson|AdditiveVariable|AdditiveDistribution AND EXISTS { (source)-[:stableTargetId]->(goner) }
+         )
+      }
+   END AS no_dangling_references;"""
     )
 
 

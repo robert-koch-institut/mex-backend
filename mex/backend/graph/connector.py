@@ -709,6 +709,30 @@ class GraphConnector(BaseConnector):
             keeper_identifier=str(keeper.identifier),
         ).consume()
 
+    @staticmethod
+    def _raise_on_unmet_conditions(kind: str, results: dict[str, Any]) -> None:
+        """Raise an error when any of the given merge conditions is not met.
+
+        Args:
+            kind: Kind of the checked conditions, `precondition` or `postcondition`
+            results: Mapping of condition names to `true` when met, `false` when
+                violated and `null` when unverifiable
+        """
+        violated = sorted(
+            condition for condition, is_met in results.items() if is_met is False
+        )
+        unverifiable = sorted(
+            condition for condition, is_met in results.items() if is_met is None
+        )
+        if violated or unverifiable:
+            parts = []
+            if violated:
+                parts.append(f"Violated: {', '.join(violated)}")
+            if unverifiable:
+                parts.append(f"Unverifiable: {', '.join(unverifiable)}")
+            msg = f"Merging {kind} check failed. {'. '.join(parts)}"
+            raise MergingError(msg)
+
     def _check_merge_preconditions_tx(
         self,
         tx: Transaction,
@@ -728,21 +752,7 @@ class GraphConnector(BaseConnector):
                 non_mergeable_types=[t.value for t in settings.non_mergeable_types],
             )
         )
-        results = preconditions.one()
-        violated = sorted(
-            condition for condition, is_met in results.items() if is_met is False
-        )
-        unverifiable = sorted(
-            condition for condition, is_met in results.items() if is_met is None
-        )
-        if violated or unverifiable:
-            parts = []
-            if violated:
-                parts.append(f"Violated: {', '.join(violated)}")
-            if unverifiable:
-                parts.append(f"Unverifiable: {', '.join(unverifiable)}")
-            msg = f"Merging precondition check failed. {'. '.join(parts)}"
-            raise MergingError(msg)
+        self._raise_on_unmet_conditions("precondition", preconditions.one())
 
     def _move_extracted_items_tx(
         self,
@@ -944,7 +954,7 @@ class GraphConnector(BaseConnector):
                 if redirected_rule_set != rule_set:
                     self._run_ingest_in_transaction(tx, redirected_rule_set)
 
-    def _check_tombstone_tx(
+    def _check_merge_postconditions_tx(
         self,
         tx: Transaction,
         goner: AnyMergedModel,
@@ -965,17 +975,12 @@ class GraphConnector(BaseConnector):
             goner: Merged item that is merged away
         """
         query_builder = QueryBuilder.get()
-        leftovers = self._run(
-            query_builder.count_merge_leftovers(),
+        postconditions = self._run(
+            query_builder.check_merge_postconditions(),
             tx=tx,
             goner_identifier=str(goner.identifier),
-        ).one()
-        if leftover_count := int(leftovers["leftover_count"]):
-            msg = (
-                f"Merging left {leftover_count} references to "
-                f"MergedItem(identifier='{goner.identifier}', ...) behind."
-            )
-            raise MergingError(msg)
+        )
+        self._raise_on_unmet_conditions("postcondition", postconditions.one())
         result = self.fetch_merged_items(
             query_string=None,
             identifier=str(goner.identifier),
@@ -989,7 +994,7 @@ class GraphConnector(BaseConnector):
             merge_search_result_item(result["items"][0], Validation.STRICT)
         except (MExError, ValidationError) as error:
             msg = (
-                "Merging left an invalid tombstone for "
+                "Merging postcondition check failed. Invalid tombstone for "
                 f"MergedItem(identifier='{goner.identifier}', ...): {error}"
             )
             raise MergingError(msg) from error
@@ -1040,7 +1045,7 @@ class GraphConnector(BaseConnector):
 
         # leave the goner behind as a tombstone pointing at the keeper
         self._run_ingest_in_transaction(tx, build_tombstone_rule_set(goner, keeper))
-        self._check_tombstone_tx(tx, goner)
+        self._check_merge_postconditions_tx(tx, goner)
         return moved_identities
 
     def merge_items(

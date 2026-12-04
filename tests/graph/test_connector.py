@@ -2712,12 +2712,12 @@ def _sabotage_tombstone(
         (
             "GraphConnector._relink_referencing_items_tx",
             _sabotage_relinking,
-            "Merging left 2 references to MergedItem",
+            "Merging postcondition check failed. Violated: no_dangling_references",
         ),
         (
             "build_tombstone_rule_set",
             _sabotage_tombstone,
-            "Merging left an invalid tombstone for MergedItem",
+            "Merging postcondition check failed. Invalid tombstone for MergedItem",
         ),
     ],
     ids=["dangling-references", "leftover-values"],
