@@ -17,6 +17,7 @@ from mex.backend.cache import get_cache_connector
 from mex.backend.graph.connector import GraphConnector
 from mex.backend.identity.provider import GraphIdentityProvider
 from mex.backend.main import app
+from mex.backend.seed.main import drop_superseded_by
 from mex.backend.settings import BackendSettings
 from mex.backend.testing.main import app as testing_app
 from mex.backend.types import CacheConnectorType
@@ -470,7 +471,7 @@ def loaded_dummy_data(dummy_data: DummyData) -> DummyData:
 def artificial_data() -> list[AnyExtractedModel | AnyRuleSetResponse]:
     """Return artificial dummy data."""
     return [
-        item
+        drop_superseded_by(item)
         for container in create_artificial_items_and_rule_sets(
             locale="de_DE",
             seed=1,

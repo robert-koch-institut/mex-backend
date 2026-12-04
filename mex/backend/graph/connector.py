@@ -17,6 +17,7 @@ from neo4j.exceptions import (
     SessionExpired,
 )
 from packaging.version import Version
+from pydantic import ValidationError
 
 from mex.backend.exceptions import BackendError
 from mex.backend.graph.constants import NO_REFERENCE_SENTINEL
@@ -25,6 +26,7 @@ from mex.backend.graph.exceptions import (
     IncompatibleVersionError,
     IngestionError,
     MergingError,
+    SupersededItemError,
 )
 from mex.backend.graph.models import (
     MEX_EDITOR_PRIMARY_SOURCE,
@@ -37,38 +39,57 @@ from mex.backend.graph.query import Query, QueryBuilder
 from mex.backend.graph.transform import (
     expand_references_in_search_result,
     get_error_details_from_neo4j_error,
+    get_referenced_identifiers,
+    redirect_references,
     transform_model_into_ingest_data,
     transform_reference_filters_to_raw_fields,
     transform_reference_filters_to_raw_filters,
     validate_ingested_data,
 )
+from mex.backend.identity.helpers import reset_identity_cache
+from mex.backend.merged.transform import merge_search_result_item
+from mex.backend.models import ReferenceFilter
+from mex.backend.rules.transform import (
+    build_tombstone_rule_set,
+    redirect_rule_set,
+    transform_raw_rule_set_to_rule_set_response,
+    transform_raw_rules_to_rule_set_response,
+)
 from mex.backend.settings import BackendSettings
+from mex.backend.types import ReferenceFieldName
 from mex.common.connector import BaseConnector
 from mex.common.exceptions import MExError
 from mex.common.fields import (
     ALL_MODEL_CLASSES_BY_NAME,
+    INBOUND_REFERENCE_FIELDS_BY_CLASS_NAME,
     SEARCHABLE_CLASSES,
     SEARCHABLE_FIELDS,
 )
+from mex.common.identity import Identity
 from mex.common.logging import logger
+from mex.common.merged.main import merge_rule_set_responses
 from mex.common.models import (
     EXTRACTED_MODEL_CLASSES_BY_NAME,
     MERGED_MODEL_CLASSES_BY_NAME,
+    MEX_EDITOR_PRIMARY_SOURCE_STABLE_TARGET_ID,
     PREVIEW_MODEL_CLASSES_BY_NAME,
     RULE_MODEL_CLASSES_BY_NAME,
     RULE_MODEL_CLASSES_BY_TYPE_BY_NAME,
+    RULE_SET_RESPONSE_CLASSES_BY_NAME,
     AnyExtractedModel,
     AnyMergedModel,
     AnyRuleModel,
     AnyRuleSetResponse,
+    ExtractedModelTypeAdapter,
     VersionStatus,
 )
+from mex.common.transform import ensure_postfix
+from mex.common.types import MergedPrimarySourceIdentifier, Validation
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Iterable, Sequence
 
     from mex.backend.graph.models import RawReferenceFilter
-    from mex.backend.models import ReferenceFilter
     from mex.common.types import Identifier
 
 
@@ -578,39 +599,113 @@ class GraphConnector(BaseConnector):
         )
         return bool(result["exists"])
 
-    def _run_ingest_in_transaction(
+    @staticmethod
+    def _split_into_components(
+        model: AnyExtractedModel
+        | AnyRuleSetResponse
+        | ExtractedPrimarySourceWithHardcodedIdentifiers,
+    ) -> list[
+        AnyExtractedModel
+        | ExtractedPrimarySourceWithHardcodedIdentifiers
+        | AnyRuleModel
+    ]:
+        """Split a model into the extracted or rule items that are ingested."""
+        if isinstance(model, AnyRuleSetResponse):
+            return [
+                model.additive,
+                model.subtractive,
+                model.preventive,
+                model.workflow,
+            ]
+        return [model]
+
+    def _check_not_superseded_tx(
         self,
         tx: Transaction,
         model: AnyExtractedModel
         | AnyRuleSetResponse
         | ExtractedPrimarySourceWithHardcodedIdentifiers,
     ) -> None:
+        """Raise an error when ingesting the model would bypass the merging operation.
+
+        Only the merging operation may set `supersededBy`, edit a merged item that was
+        merged away or point references at one, so every other ingestion is checked.
+
+        Args:
+            tx: Open transaction to run the query in
+            model: Extracted model or rule set response about to be ingested
+
+        Raises:
+            SupersededItemError: When the model sets `supersededBy`, belongs to a
+                superseded merged item or references one
+        """
+        if (
+            isinstance(model, AnyRuleSetResponse)
+            and model.additive.supersededBy is not None
+        ):
+            msg = "supersededBy can only be set by merging items"
+            raise SupersededItemError(msg)
+        target_id = str(model.stableTargetId)
+        identifiers = [
+            target_id,
+            *(
+                identifier
+                for item in self._split_into_components(model)
+                for identifier in get_referenced_identifiers(item)
+            ),
+        ]
+        query_builder = QueryBuilder.get()
+        result = self._run(
+            query_builder.fetch_superseded_items(),
+            tx=tx,
+            identifiers=identifiers,
+        )
+        superseded = {
+            str(item["identifier"]): str(item["supersededBy"])
+            for item in result.one()["superseded"]
+        }
+        if not superseded:
+            return
+        errors = []
+        if keeper := superseded.pop(target_id, None):
+            errors.append(
+                f"{model.entityType}(stableTargetId='{target_id}', ...) cannot be "
+                f"edited, because it was merged into {keeper}, edit that item instead"
+            )
+        errors.extend(
+            f"{identifier} cannot be referenced, because it was merged into "
+            f"{keeper}, reference that item instead"
+            for identifier, keeper in sorted(superseded.items())
+        )
+        raise SupersededItemError(". ".join(errors))
+
+    def _run_ingest_in_transaction(
+        self,
+        tx: Transaction,
+        model: AnyExtractedModel
+        | AnyRuleSetResponse
+        | ExtractedPrimarySourceWithHardcodedIdentifiers,
+        stable_target_id: str | None = None,
+    ) -> None:
         """Ingest a single item in a database transaction.
+
+        This does not guard superseded merged items, see `_check_not_superseded_tx`,
+        because the merging operation is the one writer allowed to touch them.
 
         Args:
             tx: Open transaction to run the queries in
             model: Extracted model or rule set response to ingest
+            stable_target_id: Merged item to attach the ingested item to, defaults to
+                the model's own stable target id. Merging needs this override, because
+                an extracted item that was moved to another merged item still computes
+                its own stable target id from the identity provider, which does not
+                know about the move until the merge is committed.
         """
         query_builder = QueryBuilder.get()
-        if isinstance(model, AnyRuleSetResponse):
-            items_to_ingest: list[
-                AnyExtractedModel
-                | ExtractedPrimarySourceWithHardcodedIdentifiers
-                | AnyRuleModel
-            ] = [
-                model.additive,
-                model.subtractive,
-                model.preventive,
-                model.workflow,
-            ]
-        else:
-            items_to_ingest = [model]
-
-        for item in items_to_ingest:
+        target_id = stable_target_id or str(model.stableTargetId)
+        for item in self._split_into_components(model):
             query = query_builder.get_ingest_query_for_entity_type(item.entityType)
-            data_in = transform_model_into_ingest_data(
-                item, stable_target_id=model.stableTargetId
-            )
+            data_in = transform_model_into_ingest_data(item, stable_target_id=target_id)
             tx_result = tx.run(query, data=data_in.model_dump())
             result = Result(tx_result)
             result.log_notifications()
@@ -619,7 +714,7 @@ class GraphConnector(BaseConnector):
             if error_details:
                 msg = (
                     f"Could not merge {model.entityType}"
-                    f"(stableTargetId='{model.stableTargetId}', ...)"
+                    f"(stableTargetId='{target_id}', ...)"
                 )
                 raise IngestionError(msg, errors=error_details, retryable=False)
 
@@ -647,6 +742,7 @@ class GraphConnector(BaseConnector):
                     },
                 ) as tx:
                     try:
+                        self._check_not_superseded_tx(tx, model)
                         self._run_ingest_in_transaction(tx, model)
                     except Neo4jError as error:
                         tx.rollback()
@@ -685,6 +781,30 @@ class GraphConnector(BaseConnector):
             keeper_identifier=str(keeper.identifier),
         ).consume()
 
+    @staticmethod
+    def _raise_on_unmet_conditions(kind: str, results: dict[str, Any]) -> None:
+        """Raise an error when any of the given merge conditions is not met.
+
+        Args:
+            kind: Kind of the checked conditions, `precondition` or `postcondition`
+            results: Mapping of condition names to `true` when met, `false` when
+                violated and `null` when unverifiable
+        """
+        violated = sorted(
+            condition for condition, is_met in results.items() if is_met is False
+        )
+        unverifiable = sorted(
+            condition for condition, is_met in results.items() if is_met is None
+        )
+        if violated or unverifiable:
+            parts = []
+            if violated:
+                parts.append(f"Violated: {', '.join(violated)}")
+            if unverifiable:
+                parts.append(f"Unverifiable: {', '.join(unverifiable)}")
+            msg = f"Merging {kind} check failed. {'. '.join(parts)}"
+            raise MergingError(msg)
+
     def _check_merge_preconditions_tx(
         self,
         tx: Transaction,
@@ -704,32 +824,301 @@ class GraphConnector(BaseConnector):
                 non_mergeable_types=[t.value for t in settings.non_mergeable_types],
             )
         )
-        results = preconditions.one()
-        violated = sorted(
-            condition for condition, is_met in results.items() if is_met is False
+        self._raise_on_unmet_conditions("precondition", preconditions.one())
+
+    def _move_extracted_items_tx(
+        self,
+        tx: Transaction,
+        goner: AnyMergedModel,
+        keeper: AnyMergedModel,
+    ) -> list[Identity]:
+        """Move all extracted items of the goner over to the keeper.
+
+        Args:
+            tx: Open transaction to run the query in
+            goner: Merged item that is merged away
+            keeper: Merged item that survives the merge
+
+        Returns:
+            Identities of the moved items, pointing at the keeper
+        """
+        query_builder = QueryBuilder.get()
+        query = query_builder.move_extracted_items()
+        result = self._run(
+            query,
+            tx=tx,
+            goner_identifier=str(goner.identifier),
+            keeper_identifier=str(keeper.identifier),
         )
-        unverifiable = sorted(
-            condition for condition, is_met in results.items() if is_met is None
+        return [
+            Identity.model_validate(identity)
+            for identity in result.one()["moved_identities"]
+        ]
+
+    def _fetch_rule_set_tx(
+        self,
+        tx: Transaction,
+        item: AnyMergedModel,
+    ) -> AnyRuleSetResponse:
+        """Fetch the rule set of a merged item, or an empty one when it has none.
+
+        Args:
+            tx: Open transaction to run the query in
+            item: Merged item whose rule set to fetch
+
+        Returns:
+            Rule set response of the given merged item
+        """
+        result = self.fetch_rule_set_response(str(item.identifier), tx=tx)
+        if record := result.one_or_none():
+            return transform_raw_rule_set_to_rule_set_response(record)
+        response_class = RULE_SET_RESPONSE_CLASSES_BY_NAME[
+            ensure_postfix(item.stemType, "RuleSetResponse")
+        ]
+        return response_class(stableTargetId=item.identifier)
+
+    def _fetch_items_referencing_tx(
+        self,
+        tx: Transaction,
+        item: AnyMergedModel,
+        page_size: int = 100,
+    ) -> list[dict[str, Any]]:
+        """Fetch all merged items that have a component referencing the given item.
+
+        Reference filters are conjunctive, so one query per candidate field is needed.
+        Only fields that can point at the given entity type are queried.
+
+        Args:
+            tx: Open transaction to run the queries in
+            item: Merged item whose referencing items to find
+            page_size: How many items to fetch per request
+
+        Returns:
+            List of merged search result items, de-duplicated by identifier
+        """
+        fields = sorted(
+            set(INBOUND_REFERENCE_FIELDS_BY_CLASS_NAME[item.entityType])
+            - {"identifier", "stableTargetId"}
         )
-        if violated or unverifiable:
-            parts = []
-            if violated:
-                parts.append(f"Violated: {', '.join(violated)}")
-            if unverifiable:
-                parts.append(f"Unverifiable: {', '.join(unverifiable)}")
-            msg = f"Merging precondition check failed. {'. '.join(parts)}"
-            raise MergingError(msg)
+        items_by_identifier: dict[str, dict[str, Any]] = {}
+        for field in fields:
+            skip = 0
+            while True:
+                record = self.fetch_merged_items(
+                    query_string=None,
+                    identifier=None,
+                    entity_type=None,
+                    reference_filters=[
+                        ReferenceFilter(
+                            field=ReferenceFieldName(field),
+                            identifiers=[item.identifier],
+                        )
+                    ],
+                    skip=skip,
+                    limit=page_size,
+                    tx=tx,
+                ).one()
+                for referencing_item in record["items"]:
+                    items_by_identifier[str(referencing_item["identifier"])] = (
+                        referencing_item
+                    )
+                skip += page_size
+                if skip >= int(record["total"]):
+                    break
+        return list(items_by_identifier.values())
+
+    def _fetch_valid_primary_sources_tx(
+        self,
+        tx: Transaction,
+        item: AnyMergedModel,
+    ) -> list[MergedPrimarySourceIdentifier]:
+        """Collect the primary sources contributing to the given merged item.
+
+        These decide which preventive rule values may survive a merge: a preventive
+        value is only meaningful while the primary source it blocks still contributes
+        an extracted item. The mex-editor primary source is always valid, because it
+        stands for the values contributed by rules.
+
+        Args:
+            tx: Open transaction to run the query in
+            item: Merged item whose primary sources to collect
+
+        Returns:
+            List of primary source identifiers
+        """
+        record = self.fetch_merged_items(
+            query_string=None,
+            identifier=str(item.identifier),
+            entity_type=None,
+            reference_filters=None,
+            skip=0,
+            limit=1,
+            tx=tx,
+        ).one()
+        primary_sources = {
+            str(identifier)
+            for search_result_item in record["items"]
+            for component in search_result_item["_components"]
+            for identifier in component.get("hadPrimarySource", [])
+        }
+        return [
+            MergedPrimarySourceIdentifier(identifier)
+            for identifier in sorted(primary_sources)
+            if identifier != str(MEX_EDITOR_PRIMARY_SOURCE_STABLE_TARGET_ID)
+        ] + [MEX_EDITOR_PRIMARY_SOURCE_STABLE_TARGET_ID]
+
+    def _relink_referencing_items_tx(
+        self,
+        tx: Transaction,
+        referencing_items: list[dict[str, Any]],
+        goner: AnyMergedModel,
+        keeper: AnyMergedModel,
+    ) -> None:
+        """Point every item referencing the goner at the keeper instead.
+
+        Rewritten items are simply ingested again: the ingest query replaces all of an
+        item's reference relations, which also de-duplicates them and keeps their
+        positions contiguous.
+
+        The given items must have been read before the goner's extracted items were
+        moved, so that their components still agree with the identity provider about
+        which merged item they belong to.
+
+        Args:
+            tx: Open transaction to run the queries in
+            referencing_items: Merged search result items referencing the goner
+            goner: Merged item that is merged away
+            keeper: Merged item that survives the merge
+        """
+        goner_identifier = str(goner.identifier)
+        keeper_identifier = str(keeper.identifier)
+        for item in referencing_items:
+            item_identifier = str(item["identifier"])
+            # the goner's own items belong to the keeper once they have been moved,
+            # which turns their references to the goner into self-references
+            owner = (
+                keeper_identifier
+                if item_identifier == goner_identifier
+                else item_identifier
+            )
+            rule_components = []
+            for component in item["_components"]:
+                if component["entityType"] in EXTRACTED_MODEL_CLASSES_BY_NAME:
+                    extracted = ExtractedModelTypeAdapter.validate_python(component)
+                    redirected = redirect_references(
+                        extracted, goner_identifier, keeper_identifier, owner
+                    )
+                    if redirected != extracted:
+                        self._run_ingest_in_transaction(
+                            tx, redirected, stable_target_id=owner
+                        )
+                elif component["entityType"] in RULE_MODEL_CLASSES_BY_NAME:
+                    rule_components.append(component)
+            # the rule sets of the goner and the keeper are rewritten in full later on
+            if rule_components and item_identifier not in (
+                goner_identifier,
+                keeper_identifier,
+            ):
+                rule_set = transform_raw_rules_to_rule_set_response(rule_components)
+                redirected_rule_set = redirect_rule_set(
+                    rule_set, goner_identifier, keeper_identifier, owner
+                )
+                if redirected_rule_set != rule_set:
+                    self._run_ingest_in_transaction(tx, redirected_rule_set)
+
+    def _check_merge_postconditions_tx(
+        self,
+        tx: Transaction,
+        goner: AnyMergedModel,
+    ) -> None:
+        """Raise an error when the goner was not left behind as a clean tombstone.
+
+        A tombstone must validate as a merged item, which leaves `supersededBy` as its
+        only value, and nothing but its own rules may still point at it. Anything else
+        means part of the goner was not moved to the keeper, so the merge is rolled
+        back instead of hiding leftover data or dangling references behind it.
+
+        Only the goner is checked here: the keeper's moved extracted items compute
+        their stable target id from the identity provider, which does not know about
+        the move until the merge is committed.
+
+        Args:
+            tx: Open transaction to run the queries in
+            goner: Merged item that is merged away
+        """
+        query_builder = QueryBuilder.get()
+        postconditions = self._run(
+            query_builder.check_merge_postconditions(),
+            tx=tx,
+            goner_identifier=str(goner.identifier),
+        )
+        self._raise_on_unmet_conditions("postcondition", postconditions.one())
+        result = self.fetch_merged_items(
+            query_string=None,
+            identifier=str(goner.identifier),
+            entity_type=None,
+            reference_filters=None,
+            skip=0,
+            limit=1,
+            tx=tx,
+        ).one()
+        try:
+            merge_search_result_item(result["items"][0], Validation.STRICT)
+        except (MExError, ValidationError) as error:
+            msg = (
+                "Merging postcondition check failed. Invalid tombstone for "
+                f"MergedItem(identifier='{goner.identifier}', ...): {error}"
+            )
+            raise MergingError(msg) from error
 
     def _merge_items_tx(
         self,
         tx: Transaction,
         goner: AnyMergedModel,
         keeper: AnyMergedModel,
-    ) -> None:
-        """Run all required merging steps in a single transaction."""
+    ) -> list[Identity]:
+        """Run all required merging steps in a single transaction.
+
+        Args:
+            tx: Open transaction to run the queries in
+            goner: Merged item that is merged away
+            keeper: Merged item that survives the merge
+
+        Returns:
+            Identities of the extracted items that were moved to the keeper
+        """
         self._lock_merge_participants_tx(tx, goner, keeper)
         self._check_merge_preconditions_tx(tx, goner, keeper)
-        raise NotImplementedError
+        goner_identifier = str(goner.identifier)
+        keeper_identifier = str(keeper.identifier)
+
+        # read everything that the rewrites below invalidate
+        goner_rule_set = self._fetch_rule_set_tx(tx, goner)
+        keeper_rule_set = self._fetch_rule_set_tx(tx, keeper)
+        referencing_items = self._fetch_items_referencing_tx(tx, goner)
+
+        # move the goner's extracted items over, the keeper owns them from now on
+        moved_identities = self._move_extracted_items_tx(tx, goner, keeper)
+
+        # point everything that still references the goner at the keeper
+        self._relink_referencing_items_tx(tx, referencing_items, goner, keeper)
+
+        # migrate the goner's rule values into the keeper's rule set
+        merged_rule_set = merge_rule_set_responses(
+            redirect_rule_set(
+                keeper_rule_set, goner_identifier, keeper_identifier, keeper_identifier
+            ),
+            redirect_rule_set(
+                goner_rule_set, goner_identifier, keeper_identifier, keeper_identifier
+            ),
+            self._fetch_valid_primary_sources_tx(tx, keeper),
+        )
+        self._run_ingest_in_transaction(tx, merged_rule_set)
+
+        # leave the goner behind as a tombstone pointing at the keeper
+        self._run_ingest_in_transaction(tx, build_tombstone_rule_set(goner, keeper))
+        self._check_merge_postconditions_tx(tx, goner)
+        return moved_identities
 
     def merge_items(
         self,
@@ -749,12 +1138,13 @@ class GraphConnector(BaseConnector):
             ) as tx,
         ):
             try:
-                self._merge_items_tx(tx, goner, keeper)
+                moved_identities = self._merge_items_tx(tx, goner, keeper)
             except:
                 tx.rollback()
                 raise
             else:
                 tx.commit()
+        reset_identity_cache(moved_identities)
 
     def delete_item(self, identifier: str) -> Result:
         """Delete a merged item including all extracted items and rule-sets."""
