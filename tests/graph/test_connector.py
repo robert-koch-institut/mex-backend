@@ -2870,6 +2870,18 @@ def test_connector_flush_fails(
         graph.flush()
 
 
+@pytest.mark.usefixtures("mocked_query_class")
+def test_mocked_graph_commit_passes_timeout(mocked_graph: MockedGraph) -> None:
+    graph = GraphConnector.get()
+    graph.commit(Query("dummy", MagicMock(), {}), timeout=2.0)
+
+    assert mocked_graph.call_args_list[-1] == call(
+        call("dummy"),
+        {},
+        timeout=2.0,
+    )
+
+
 def test_get_graph_status(mocked_graph: MockedGraph) -> None:
     mocked_graph.return_value = [{"version": "2026.07.1"}]
 
