@@ -50,7 +50,7 @@ def search_rule_items(
     "/rule-item/_search", tags=["editor"], dependencies=[Depends(has_read_access)]
 )
 def search_rule_items_advanced(
-    q: Annotated[str, Body(max_length=100)] = "",
+    q: Annotated[str | None, Body(max_length=100)] = None,
     entityType: Annotated[Sequence[RuleType], Body(max_length=len(RuleType))] = [],
     referenceFilters: Annotated[Sequence[ReferenceFilter], Body(max_length=100)]
     | None = None,
