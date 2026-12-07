@@ -31,6 +31,26 @@ def test_all_endpoints_require_authorization(entrypoint_app: TestClient) -> None
             assert client_method(path).status_code == status.HTTP_401_UNAUTHORIZED
 
 
+def test_openapi_documents_oidc_login(entrypoint_app: TestClient) -> None:
+    app = cast("FastAPI", entrypoint_app.app)
+    schema = app.openapi()
+
+    oauth2 = schema["components"]["securitySchemes"]["OAuth2AuthorizationCodeBearer"]
+    flow = oauth2["flows"]["authorizationCode"]
+    assert flow["authorizationUrl"] == "http://localhost:5556/dex/auth"
+    assert flow["tokenUrl"] == "http://localhost:5556/dex/token"
+    assert set(flow["scopes"]) == {"openid", "profile", "groups", "email"}
+    assert schema["paths"]["/v0/merged-item"]["get"]["security"] == [
+        {"APIKeyHeader": []},
+        {"OAuth2AuthorizationCodeBearer": []},
+    ]
+    assert app.swagger_ui_init_oauth == {
+        "clientId": "mex-backend",
+        "scopes": "openid profile groups email",
+        "usePkceWithAuthorizationCodeGrant": True,
+    }
+
+
 def test_app_startup_fails_on_incompatible_neo4j_version(
     monkeypatch: MonkeyPatch,
 ) -> None:

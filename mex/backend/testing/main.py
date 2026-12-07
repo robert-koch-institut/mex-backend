@@ -19,11 +19,7 @@ from mex.backend.middleware import SettingsCORSMiddleware, add_security_headers
 from mex.backend.preview.main import router as preview_router
 from mex.backend.publishable_merged.main import router as publishable_merged_router
 from mex.backend.rules.main import router as rules_router
-from mex.backend.security import (
-    SWAGGER_UI_INIT_OAUTH,
-    has_read_access,
-    has_write_access,
-)
+from mex.backend.security import has_read_access, has_write_access
 from mex.backend.settings import BackendSettings
 from mex.backend.system.main import router as system_router
 from mex.backend.testing.ldap import router as testing_ldap_router
@@ -47,7 +43,6 @@ app = FastAPI(
     strict_content_type=False,
     lifespan=lifespan,
     version="v0",
-    swagger_ui_init_oauth=SWAGGER_UI_INIT_OAUTH,
     redoc_url=None,
 )
 app.dependency_overrides[has_read_access] = has_read_access_mocked

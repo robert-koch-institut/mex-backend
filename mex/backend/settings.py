@@ -119,7 +119,10 @@ class BackendSettings(BaseSettings):
     )
     oidc_issuer_url: AnyHttpUrl = Field(
         AnyHttpUrl("http://localhost:5556/dex"),
-        description="OIDC issuer URL. JWKS fetched from {url}/.well-known/jwks.json.",
+        description=(
+            "OIDC issuer URL. The JWKS location and the expected 'iss' claim are "
+            "read from {url}/.well-known/openid-configuration."
+        ),
         validation_alias="MEX_OIDC_ISSUER_URL",
     )
     oidc_client_id: str = Field(

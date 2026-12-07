@@ -6,6 +6,7 @@ from starlette import status
 from mex.backend.auxiliary.helpers import cached_primary_source
 from mex.backend.merged.main import get_merged_item
 from mex.backend.security import has_oidc_access
+from mex.common.exceptions import EmptySearchResultError
 from mex.common.identity import get_provider
 from mex.common.ldap.connector import LDAPConnector
 from mex.common.models import MergedPerson
@@ -20,7 +21,13 @@ def get_current_person(
 ) -> MergedPerson:
     """Return the merged person for the currently authenticated OIDC user."""
     ldap_connector = LDAPConnector.get()
-    ldap_person = ldap_connector.get_person(sam_account_name=username)
+    try:
+        ldap_person = ldap_connector.get_person(sam_account_name=username)
+    except EmptySearchResultError as e:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="User is not authorized for MEx.",
+        ) from e
     provider = get_provider()
     primary_source_identities = cached_primary_source("ldap")
     identities = provider.fetch(

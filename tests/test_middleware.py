@@ -6,17 +6,29 @@ from starlette import status
 
 from mex.backend.middleware import (
     API_CSP,
-    DOCS_CSP,
     SECURITY_HEADERS,
     SettingsCORSMiddleware,
 )
 from mex.backend.settings import BackendSettings
 
+DOCS_CSP = (
+    "default-src 'none'; "
+    "script-src https://cdn.jsdelivr.net 'unsafe-inline'; "
+    "style-src https://cdn.jsdelivr.net; "
+    "img-src 'self' data:; "
+    "connect-src 'self' http://localhost:5556; "
+    "frame-ancestors 'none'"
+)
+
 
 @pytest.mark.parametrize(
     ("path", "expected_csp"),
-    [("/v0/_system/check", API_CSP), ("/docs", DOCS_CSP)],
-    ids=["api", "docs"],
+    [
+        ("/v0/_system/check", API_CSP),
+        ("/docs", DOCS_CSP),
+        ("/docs/oauth2-redirect", DOCS_CSP),
+    ],
+    ids=["api", "docs", "oauth2-redirect"],
 )
 def test_security_headers(client: TestClient, path: str, expected_csp: str) -> None:
     response = client.get(path)

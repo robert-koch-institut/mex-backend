@@ -40,6 +40,15 @@ class OIDCGroupsDatabase(BaseModel):
     write: list[str] = []
 
 
+class OIDCProviderMetadata(BaseModel):
+    """The parts of an OpenID Connect discovery document we rely on."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    issuer: str
+    jwks_uri: str
+
+
 class OIDCClaims(BaseModel):
     """Parsed and validated claims from an OIDC JWT."""
 

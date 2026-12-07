@@ -1,3 +1,7 @@
+# Dex configuration for local development and CI ONLY.
+# It binds to the slapd mock with a committed admin password, skips TLS
+# verification and enables the password grant so tests can fetch real tokens.
+# Do NOT use this file as a template for production.
 issuer: http://localhost:5556/dex
 
 storage:
@@ -12,6 +16,12 @@ oauth2:
   skipApprovalScreen: true
   responseTypes:
     - code
+  grantTypes:
+    - authorization_code
+    - refresh_token
+    - password
+  # lets integration tests obtain tokens for the slapd users without a browser
+  passwordConnector: ldap
 
 connectors:
   - type: ldap

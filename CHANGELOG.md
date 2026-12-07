@@ -11,8 +11,13 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 - add dex OIDC provider to compose and CI, federating to slapd via LDAP
 - add `GET /v0/merged-person/self` returning the `MergedPerson` for the authenticated OIDC user
+- accept OIDC Bearer tokens (verified via the issuer's discovery document and JWKS) on all
+  read/write endpoints, with access levels mapped from `MEX_BACKEND_OIDC_GROUPS_DATABASE`
+- add OIDC login (authorization code + PKCE) to the Swagger UI
 
 ### Changes
+
+- testing app only accepts the mocked Bearer tokens `Reader` (read) and `Writer` (write)
 
 ### Deprecated
 
@@ -23,6 +28,8 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 ### Fixed
 
 ### Security
+
+- reject OIDC tokens without `exp`, `iat`, `iss`, `aud` or `sub` claims
 
 ## [4.11.1] - 2026-12-04
 
