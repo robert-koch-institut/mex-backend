@@ -14,6 +14,7 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - accept OIDC Bearer tokens (verified via the issuer's discovery document and JWKS) on all
   read/write endpoints, with access levels mapped from `MEX_BACKEND_OIDC_GROUPS_DATABASE`
 - add OIDC login (authorization code + PKCE) to the Swagger UI
+- brand the local dex login page as "MEx Login" with a DE/EN language toggle
 
 ### Changes
 

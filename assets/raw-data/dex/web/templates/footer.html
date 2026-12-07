@@ -1,0 +1,21 @@
+    </div>
+    <script>
+      (function () {
+        function applyLanguage(lang) {
+          document.documentElement.lang = lang;
+          document.querySelectorAll("[data-set-lang]").forEach(function (button) {
+            button.setAttribute("aria-pressed", String(button.getAttribute("data-set-lang") === lang));
+          });
+        }
+        document.querySelectorAll("[data-set-lang]").forEach(function (button) {
+          button.addEventListener("click", function () {
+            var lang = button.getAttribute("data-set-lang");
+            try { window.localStorage.setItem("mex_language", lang); } catch (e) {}
+            applyLanguage(lang);
+          });
+        });
+        applyLanguage(document.documentElement.lang === "en" ? "en" : "de");
+      })();
+    </script>
+  </body>
+</html>

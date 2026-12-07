@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8">
+    <title>MEx | Login</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <script>
+      // pick the language before first paint: stored choice, else browser language
+      (function () {
+        var lang = null;
+        try { lang = window.localStorage.getItem("mex_language"); } catch (e) {}
+        if (lang !== "de" && lang !== "en") {
+          lang = (navigator.language || "").toLowerCase().indexOf("de") === 0 ? "de" : "en";
+        }
+        document.documentElement.lang = lang;
+      })();
+    </script>
+    <link href="{{ url .ReqPath "static/main.css" }}" rel="stylesheet">
+    <link href="{{ url .ReqPath "theme/styles.css" }}" rel="stylesheet">
+  </head>
+
+  <body class="theme-body">
+    <div class="theme-navbar">
+      <div class="theme-navbar__logo-wrap">
+        <img class="theme-navbar__logo" src="{{ url .ReqPath logo }}" alt="MEx - Metadata Exchange" title="MEx - Metadata Exchange">
+        <span class="theme-navbar__title">Login</span>
+      </div>
+      <div class="mex-language-toggle" role="group" aria-label="Sprache / Language">
+        <button type="button" data-set-lang="de" aria-pressed="false">Deutsch</button>
+        <button type="button" data-set-lang="en" aria-pressed="false">English</button>
+      </div>
+    </div>
+
+    <div class="dex-container">

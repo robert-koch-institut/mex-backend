@@ -84,7 +84,7 @@ def test_get_current_person_not_in_ldap(
     response = authenticated_client.get("/v0/merged-person/self")
 
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.text
-    assert response.json() == {"detail": "User is not authorized for MEx."}
+    assert response.json() == {"detail": "User not found in LDAP."}
 
 
 def test_get_current_person_without_identity(

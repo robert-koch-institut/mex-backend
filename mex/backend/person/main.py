@@ -26,7 +26,7 @@ def get_current_person(
     except EmptySearchResultError as e:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="User is not authorized for MEx.",
+            detail="User not found in LDAP.",
         ) from e
     provider = get_provider()
     primary_source_identities = cached_primary_source("ldap")

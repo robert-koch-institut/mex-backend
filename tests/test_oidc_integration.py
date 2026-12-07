@@ -81,6 +81,37 @@ def read_items(client: TestClient, token: str) -> httpx.Response:
 
 
 @pytest.mark.integration
+def test_dex_login_page_is_branded() -> None:
+    settings = BackendSettings.get()
+    issuer_url = str(settings.oidc_issuer_url).rstrip("/")
+
+    response = httpx.get(
+        f"{issuer_url}/auth",
+        params={
+            "client_id": settings.oidc_client_id,
+            "redirect_uri": "http://localhost:8080/docs/oauth2-redirect",
+            "response_type": "code",
+            "scope": "openid",
+            "state": "branding-test",
+        },
+        follow_redirects=True,
+        timeout=10,
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.text
+    page = response.text
+    assert "<title>MEx | Login</title>" in page
+    assert "theme/logo.svg" in page
+    assert '<span data-lang="de">Bei MEx anmelden</span>' in page
+    assert '<span data-lang="en">Log in to MEx</span>' in page
+    assert 'name="login"' in page
+    assert 'name="password"' in page
+    logo = httpx.get(f"{issuer_url}/theme/logo.svg", timeout=10)
+    assert logo.status_code == status.HTTP_200_OK
+    assert logo.headers["content-type"].startswith("image/svg+xml")
+
+
+@pytest.mark.integration
 def test_dex_rejects_wrong_ldap_password() -> None:
     response = fetch_dex_tokens("MaxM", "wrong_password")
     assert response.status_code == status.HTTP_401_UNAUTHORIZED, response.text
