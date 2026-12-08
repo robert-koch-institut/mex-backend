@@ -114,6 +114,19 @@ jobs:
             ${{ env.IMAGE }}:${{ github.sha }}
           outputs: type=image,oci-mediatypes=true
 
+      - name: Build, tag and push dex image
+        id: push_dex_step
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        env:
+          IMAGE: ghcr.io/${{ github.repository }}/dex
+        with:
+          context: .
+          file: dex.Dockerfile
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:${{ github.sha }}
+          outputs: type=image,oci-mediatypes=true
+
       - name: Install cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
@@ -125,11 +138,29 @@ jobs:
         run: |
           cosign sign --yes "$IMAGE"
 
+      - name: Sign dex image keyless
+        env:
+          IMAGE: ghcr.io/${{ github.repository }}/dex@${{ steps.push_dex_step.outputs.digest }}
+        run: |
+          cosign sign --yes "$IMAGE"
+
       - name: Apply release tags
         env:
           IMAGE: ghcr.io/${{ github.repository }}
           TAG: ${{ needs.release.outputs.tag }}
           DIGEST: ${{ steps.push_step.outputs.digest }}
+        run: |
+          docker buildx imagetools create \
+            --tag "${IMAGE}:latest" \
+            --tag "${IMAGE}:${TAG}" \
+            --prefer-index=false \
+            "${IMAGE}@${DIGEST}"
+
+      - name: Apply dex release tags
+        env:
+          IMAGE: ghcr.io/${{ github.repository }}/dex
+          TAG: ${{ needs.release.outputs.tag }}
+          DIGEST: ${{ steps.push_dex_step.outputs.digest }}
         run: |
           docker buildx imagetools create \
             --tag "${IMAGE}:latest" \
