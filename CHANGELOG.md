@@ -28,6 +28,10 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - superseded merged items can no longer be referenced: `POST /ingest`, `POST /rule-set`
   and `PUT /rule-set` reject items that point at them with a 400 error
 - `supersededBy` can only be set by `POST /merge`, every other endpoint rejects it
+- add dex OIDC provider to compose and CI, federating to slapd via LDAP
+- brand the local dex login page as "MEx Login" with a DE/EN language toggle
+- publish `ghcr.io/robert-koch-institut/mex-backend/dex`, dex with the MEx login theme,
+  alongside the backend image on release
 
 ### Deprecated
 

@@ -1,0 +1,165 @@
+/* MEx theme for the dex login pages. */
+
+:root {
+  --mex-primary: #005eb7;
+  --mex-secondary: #03284c;
+  --mex-secondary-button: #17395a;
+  --mex-input-bg: #ebf2f9;
+  --mex-text: #1b1b1f;
+}
+
+html:lang(de) [data-lang="en"],
+html:lang(en) [data-lang="de"] {
+  display: none;
+}
+
+.theme-body {
+  background-color: #f5f7fa;
+  color: var(--mex-text);
+  font-family: Roboto, system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+.theme-navbar {
+  align-items: center;
+  background-color: var(--mex-primary);
+  color: #fff;
+  display: flex;
+  height: 64px;
+  justify-content: space-between;
+  padding: 0 24px;
+}
+
+.theme-navbar__logo-wrap {
+  align-items: center;
+  display: flex;
+  gap: 12px;
+}
+
+.theme-navbar__logo {
+  display: block;
+  height: 32px;
+}
+
+.theme-navbar__title {
+  font-size: 22px;
+  font-weight: 500;
+}
+
+.mex-language-toggle {
+  border: 1px solid rgba(255, 255, 255, 0.8);
+  border-radius: 4px;
+  display: flex;
+  overflow: hidden;
+}
+
+.mex-language-toggle button {
+  background: transparent;
+  border: 0;
+  color: #fff;
+  cursor: pointer;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  height: 36px;
+  letter-spacing: 0.1px;
+  padding: 0 12px;
+}
+
+.mex-language-toggle button + button {
+  border-left: 1px solid rgba(255, 255, 255, 0.8);
+}
+
+.mex-language-toggle button:hover {
+  background-color: rgba(255, 255, 255, 0.08);
+}
+
+.mex-language-toggle button[aria-pressed="true"] {
+  background-color: var(--mex-secondary);
+  color: #fff;
+}
+
+.mex-language-toggle button:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: -4px;
+}
+
+.theme-heading {
+  font-size: 22px;
+  font-weight: 500;
+  margin-bottom: 16px;
+  margin-top: 0;
+}
+
+.theme-panel {
+  background-color: #fff;
+  border-radius: 4px;
+  border: 1px solid rgba(0, 0, 0, 0.12);
+  margin: 48px;
+  padding: 36px;
+}
+
+.dex-btn {
+  font-family: inherit;
+}
+
+.theme-btn--primary {
+  background-color: var(--mex-secondary-button);
+  border: none;
+  border-radius: 4px;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 500;
+  height: 40px;
+  letter-spacing: 0.1px;
+  min-width: 200px;
+  padding: 0 24px;
+}
+
+.theme-btn--primary:hover {
+  background-color: var(--mex-secondary-button);
+  color: #fff;
+}
+
+.theme-form-row {
+  display: block;
+  margin: 20px auto;
+}
+
+.theme-form-input {
+  background-color: var(--mex-input-bg);
+  border: 1px solid transparent;
+  border-bottom: 1px solid #8a94a6;
+  border-radius: 4px 4px 0 0;
+  color: var(--mex-text);
+  display: block;
+  font-size: 15px;
+  height: 40px;
+  margin: auto;
+  padding: 6px 12px;
+  width: 280px;
+}
+
+.theme-form-input:focus,
+.theme-form-input:active {
+  border-bottom: 2px solid var(--mex-primary);
+  outline: none;
+}
+
+.theme-form-label {
+  font-size: 13px;
+  font-weight: 500;
+  margin: 4px auto;
+  position: relative;
+  text-align: left;
+  width: 280px;
+}
+
+.dex-error-box {
+  background-color: #fdecea;
+  border-radius: 4px;
+  color: #b3261e;
+  font-size: 14px;
+  margin: 16px auto;
+  padding: 8px 12px;
+  width: 280px;
+}

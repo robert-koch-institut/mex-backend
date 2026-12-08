@@ -1,0 +1,69 @@
+# Dex configuration for local development and CI ONLY.
+# It binds to the slapd mock with a committed admin password, skips TLS
+# verification and enables the password grant so tests can fetch real tokens.
+# Do NOT use this file as a template for production.
+issuer: http://localhost:5556/dex
+
+storage:
+  type: memory
+
+web:
+  http: 0.0.0.0:5556
+  allowedOrigins:
+    - http://localhost:8080
+  # swagger ui exchanges the authorization code via a cross-origin XHR
+  allowedHeaders:
+    - Content-Type
+    - X-Requested-With
+
+frontend:
+  # serve web assets from disk so the MEx theme and templates baked into
+  # the image (see dex.Dockerfile) override dex's defaults
+  dir: /srv/dex/web
+  theme: mex
+  issuer: MEx
+  logoURL: theme/logo.svg
+
+oauth2:
+  skipApprovalScreen: true
+  responseTypes:
+    - code
+  grantTypes:
+    - authorization_code
+    - refresh_token
+    - password
+  # lets integration tests obtain tokens for the slapd users without a browser
+  passwordConnector: ldap
+
+connectors:
+  - type: ldap
+    id: ldap
+    name: LDAP
+    config:
+      host: slapd:636
+      insecureSkipVerify: true
+      bindDN: cn=admin,dc=ldapmock,dc=local
+      bindPW: adminpass
+      usernamePrompt: Username
+      userSearch:
+        baseDN: dc=ldapmock,dc=local
+        filter: "(objectClass=person)"
+        username: uid
+        idAttr: objectGUID
+        emailAttr: mail
+        nameAttr: cn
+        preferredUsernameAttr: sAMAccountName
+      groupSearch:
+        baseDN: dc=ldapmock,dc=local
+        filter: "(objectClass=groupOfNames)"
+        userMatchers:
+          - userAttr: DN
+            groupAttr: member
+        nameAttr: cn
+
+staticClients:
+  - id: mex-backend
+    name: MEx Backend
+    public: true
+    redirectURIs:
+      - http://localhost:8080/docs/oauth2-redirect
