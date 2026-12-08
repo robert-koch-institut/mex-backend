@@ -53,17 +53,16 @@ services:
       retries: 5
       start_period: 10s
   dex:
-    image: ghcr.io/dexidp/dex:v2.42.0
+    # the same image the release workflow publishes; theme changes need
+    # `docker compose up --build dex`
+    build:
+      context: .
+      dockerfile: dex.Dockerfile
     command: ["dex", "serve", "/etc/dex/config.yaml"]
     ports:
       - 5556:5556
     volumes:
       - ./assets/raw-data/dex/config.yaml:/etc/dex/config.yaml:ro
-      - ./assets/raw-data/dex/web/themes/mex:/srv/dex/web/themes/mex:ro
-      - ./assets/raw-data/dex/web/templates/header.html:/srv/dex/web/templates/header.html:ro
-      - ./assets/raw-data/dex/web/templates/footer.html:/srv/dex/web/templates/footer.html:ro
-      - ./assets/raw-data/dex/web/templates/password.html:/srv/dex/web/templates/password.html:ro
-      - ./assets/raw-data/dex/web/templates/error.html:/srv/dex/web/templates/error.html:ro
     depends_on:
       slapd:
         condition: service_healthy

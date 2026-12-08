@@ -17,8 +17,8 @@ web:
     - X-Requested-With
 
 frontend:
-  # serve web assets from disk so the MEx theme and templates mounted
-  # from assets/raw-data/dex/web/ (see compose.yaml) override dex's defaults
+  # serve web assets from disk so the MEx theme and templates baked into
+  # the image (see dex.Dockerfile) override dex's defaults
   dir: /srv/dex/web
   theme: mex
   issuer: MEx
