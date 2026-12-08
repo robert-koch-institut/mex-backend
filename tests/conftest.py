@@ -3,13 +3,15 @@ import logging
 from collections import deque
 from functools import partial
 from itertools import count
-from typing import Any, Literal, TypedDict
+from typing import Any, Final, Literal, TypedDict
 from unittest.mock import MagicMock, Mock
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from neo4j import Driver, Session, SummaryCounters, Transaction
 from pytest import FixtureRequest, LogCaptureFixture, MonkeyPatch
+from starlette import status
 
 from mex.artificial.helpers import create_artificial_items_and_rule_sets
 from mex.backend.auxiliary.helpers import cached_organization, cached_primary_source
@@ -66,6 +68,15 @@ def settings(
             {
                 "read": ["read_key"],
                 "write": ["write_key"],
+            }
+        ),
+    )
+    monkeypatch.setenv(
+        "MEX_BACKEND_OIDC_GROUPS_DATABASE",
+        json.dumps(
+            {
+                "read": ["Abteilung_21", "Fachgebiet_99"],
+                "write": ["Abteilung_21"],
             }
         ),
     )
@@ -128,11 +139,46 @@ def client_with_api_key_read_permission(client: TestClient) -> TestClient:
     return client
 
 
+# objectGUID of MaxM in assets/raw-data/ldap/data.ldif.TEMPLATE
+MAX_M_OBJECT_GUID: Final = "00000000-0000-4000-8000-0000000001b0"
+
+
 @pytest.fixture
-def client_that_is_ldap_authenticated(client: TestClient) -> TestClient:
-    """Return a fastAPI test client with write permission granted by basic auth."""
-    client.auth = ("Writer", "write_password")
-    return client
+def slapd_tls_unverified(monkeypatch: MonkeyPatch, settings: BackendSettings) -> None:
+    """Accept the self-signed certificate of the slapd mock for backend LDAP lookups."""
+    monkeypatch.setattr(settings, "verify_session", False)
+
+
+def fetch_dex_tokens(username: str, password: str) -> httpx.Response:
+    """Request tokens from the dex container via the password grant.
+
+    Dex binds against slapd with the given credentials and reads the user's groups.
+    """
+    settings = BackendSettings.get()
+    issuer_url = str(settings.oidc_issuer_url).rstrip("/")
+    return httpx.post(
+        f"{issuer_url}/token",
+        data={
+            "grant_type": "password",
+            "username": username,
+            "password": password,
+            "scope": "openid profile groups email",
+            "client_id": settings.oidc_client_id,
+        },
+        timeout=10,
+    )
+
+
+def dex_access_token(username: str) -> str:
+    """Return a dex access token for a slapd user from data.ldif.TEMPLATE."""
+    response = fetch_dex_tokens(username, f"{username}_password")
+    assert response.status_code == status.HTTP_200_OK, response.text
+    return str(response.json()["access_token"])
+
+
+def bearer(token: str) -> dict[str, str]:
+    """Return an Authorization header for the given Bearer token."""
+    return {"Authorization": f"Bearer {token}"}
 
 
 @pytest.fixture(autouse=True)

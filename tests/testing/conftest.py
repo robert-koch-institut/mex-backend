@@ -2,6 +2,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mex.backend.testing.main import app as testing_app
+from tests.conftest import bearer, dex_access_token
 
 
 @pytest.fixture
@@ -30,9 +31,9 @@ def testing_app_client_with_api_key_read_permission(
 
 
 @pytest.fixture
-def testing_app_client_that_is_ldap_authenticated(
+def testing_app_client_with_bearer_write_permission(
     testing_app_client: TestClient,
 ) -> TestClient:
-    """Return a fastAPI test client with write permission granted by basic auth."""
-    testing_app_client.auth = ("Writer", "write_password")
+    """Return a fastAPI test client with a dex token of a write group member."""
+    testing_app_client.headers.update(bearer(dex_access_token("MaxM")))
     return testing_app_client

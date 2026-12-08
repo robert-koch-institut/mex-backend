@@ -17,13 +17,14 @@ from mex.backend.extracted.main import router as extracted_router
 from mex.backend.graph.connector import GraphConnector
 from mex.backend.identity.main import router as identity_router
 from mex.backend.ingest.main import router as ingest_router
-from mex.backend.ldap.main import router as ldap_login_router
 from mex.backend.logging import UVICORN_LOGGING_CONFIG
 from mex.backend.merged.main import router as merged_router
 from mex.backend.middleware import SettingsCORSMiddleware, add_security_headers
+from mex.backend.person.main import router as person_router
 from mex.backend.preview.main import router as preview_router
 from mex.backend.publishable_merged.main import router as publishable_merged_router
 from mex.backend.rules.main import router as rules_router
+from mex.backend.security import configure_swagger_oauth
 from mex.backend.settings import BackendSettings
 from mex.backend.system.main import router as system_router
 from mex.common.cli import entrypoint
@@ -45,12 +46,13 @@ teardown_tasks: list[Callable[[], Any]] = [
 
 
 @asynccontextmanager
-async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Async context manager to execute startup and teardown of the FastAPI app."""
     for task in startup_tasks:
         task()
         task_name = getattr(task, "__wrapped__", task).__name__
         logger.info(f"startup {task_name} complete")
+    configure_swagger_oauth(app)
     yield None
     for task in teardown_tasks:
         task()
@@ -86,8 +88,7 @@ router.include_router(preview_router)
 router.include_router(publishable_merged_router)
 router.include_router(rules_router)
 router.include_router(wikidata_router)
-router.include_router(ldap_login_router)
-
+router.include_router(person_router)
 router.include_router(system_router)
 
 app.include_router(router)

@@ -9,11 +9,21 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
+- `GET /v0/merged-person/self` returning the `MergedPerson` for the authenticated user
+- accept OIDC Bearer tokens (verified via the issuer's discovery document and JWKS) on
+  read/write endpoints, with access levels mapped from `MEX_BACKEND_OIDC_GROUPS_DATABASE`
+- add OIDC login (authorization code + PKCE) to the Swagger UI
+
 ### Changes
+
+- BREAKING: `testing-backend` verifies Bearer tokens against `MEX_OIDC_ISSUER_URL` and
+  serves the real `GET /v0/merged-person/self`, so consumers need slapd and dex
 
 ### Deprecated
 
 ### Removed
+
+- BREAKING: `POST /v0/merged-person-from-login` replaced by `GET /v0/merged-person/self`
 
 ### Fixed
 
