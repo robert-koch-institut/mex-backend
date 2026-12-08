@@ -9,6 +9,11 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
+- add dex OIDC provider to compose and CI, federating to slapd via LDAP
+- brand the local dex login page as "MEx Login" with a DE/EN language toggle
+- publish `ghcr.io/robert-koch-institut/mex-backend/dex`, dex with the MEx login theme,
+  alongside the backend image on release
+
 ### Changes
 
 ### Deprecated
