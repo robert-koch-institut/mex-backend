@@ -15,7 +15,7 @@ from mex.backend.merged.helpers import (
     search_merged_items_in_graph,
 )
 from mex.backend.models import ReferenceFilter
-from mex.backend.rules.helpers import get_rule_set_from_graph
+from mex.backend.rules.helpers import ensure_not_superseded, get_rule_set_from_graph
 from mex.backend.security import has_read_access, has_write_access
 from mex.backend.types import MergedType, ReferenceFieldName
 from mex.common.exceptions import MExError
@@ -131,6 +131,7 @@ def delete_merged_item(
     connector = GraphConnector.get()
     if not connector.exists_item(identifier, list(MERGED_MODEL_CLASSES_BY_NAME)):
         raise HTTPException(status.HTTP_404_NOT_FOUND)
+    ensure_not_superseded(identifier)
     if includeRuleSet is False and get_rule_set_from_graph(identifier):
         raise HTTPException(status.HTTP_412_PRECONDITION_FAILED)
     try:

@@ -57,3 +57,10 @@ class MergingError(GraphError):
 
 class DeletionFailedError(GraphError):
     """Exception raised when the the specified item could not be deleted."""
+
+
+class SupersededItemError(BackendError):
+    """Merged items that were merged away may not be edited or referenced.
+
+    Also raised when `supersededBy` is set by anything but the merging operation.
+    """
