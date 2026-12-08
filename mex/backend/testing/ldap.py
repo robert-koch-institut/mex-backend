@@ -2,7 +2,7 @@ from typing import Annotated, Final
 
 from fastapi import APIRouter, Depends, Query
 
-from mex.backend.testing.security import has_read_access_mocked
+from mex.backend.security import has_read_access
 from mex.common.models import (
     MEX_PRIMARY_SOURCE_STABLE_TARGET_ID,
     ExtractedContactPoint,
@@ -15,7 +15,7 @@ DEFAULT_LDAP_QUERY: Final = "mex@rki.de"
 router = APIRouter()
 
 
-@router.get("/ldap", tags=["auxiliary"], dependencies=[Depends(has_read_access_mocked)])
+@router.get("/ldap", tags=["auxiliary"], dependencies=[Depends(has_read_access)])
 def search_persons_or_contact_points_in_ldap(
     q: Annotated[str, Query(max_length=1000)] = DEFAULT_LDAP_QUERY,
     limit: Annotated[int, Query(ge=1, le=100)] = 10,

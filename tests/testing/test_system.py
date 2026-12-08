@@ -4,6 +4,8 @@ import pytest
 from pytest import MonkeyPatch
 from starlette import status
 
+from tests.conftest import bearer, dex_access_token
+
 if TYPE_CHECKING:
     from fastapi.testclient import TestClient
 
@@ -18,15 +20,23 @@ def test_flush_graph_database_unauthorized(testing_app_client: TestClient) -> No
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("token", ["anything", "Reader"])
-def test_flush_graph_database_rejects_non_write_bearer_token(
-    testing_app_client: TestClient, token: str
+def test_flush_graph_database_rejects_unverified_bearer_token(
+    testing_app_client: TestClient,
+) -> None:
+    response = testing_app_client.delete("/v0/_system/graph", headers=bearer("Writer"))
+    assert response.status_code == status.HTTP_401_UNAUTHORIZED, response.text
+    assert response.json() == {"detail": "Invalid token."}
+
+
+@pytest.mark.integration
+def test_flush_graph_database_rejects_read_group_bearer_token(
+    testing_app_client: TestClient,
 ) -> None:
     response = testing_app_client.delete(
-        "/v0/_system/graph", headers={"Authorization": f"Bearer {token}"}
+        "/v0/_system/graph", headers=bearer(dex_access_token("MoritzE"))
     )
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.text
-    assert response.json() == {"detail": "Unauthorized Bearer token."}
+    assert response.json() == {"detail": "No write-level group membership."}
 
 
 @pytest.mark.integration

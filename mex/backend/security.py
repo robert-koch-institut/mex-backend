@@ -1,8 +1,8 @@
-import urllib.request
 from functools import lru_cache
 from typing import TYPE_CHECKING, Annotated, Any, Final, cast
 
 import jwt
+import requests
 from fastapi import Depends, HTTPException
 from fastapi.security import APIKeyHeader, OAuth2AuthorizationCodeBearer
 from jwt import PyJWKClient, PyJWKClientConnectionError
@@ -82,8 +82,9 @@ def _get_oidc_metadata(issuer_url: str) -> OIDCProviderMetadata:
         The parsed discovery document
     """
     url = f"{issuer_url}/.well-known/openid-configuration"
-    with urllib.request.urlopen(url, timeout=HTTP_TIMEOUT_SECONDS) as response:  # noqa: S310
-        return OIDCProviderMetadata.model_validate_json(response.read())
+    response = requests.get(url, timeout=HTTP_TIMEOUT_SECONDS)
+    response.raise_for_status()
+    return OIDCProviderMetadata.model_validate_json(response.content)
 
 
 @lru_cache(maxsize=1)
@@ -134,7 +135,11 @@ def _verify_jwt(token: str) -> OIDCClaims:
         signing_key = _get_jwks_client(metadata.jwks_uri).get_signing_key_from_jwt(
             token
         )
-    except (OSError, ValidationError, PyJWKClientConnectionError) as e:
+    except (
+        requests.RequestException,
+        ValidationError,
+        PyJWKClientConnectionError,
+    ) as e:
         logger.error("OIDC discovery/JWKS fetch failed: %s", e)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

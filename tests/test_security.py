@@ -2,10 +2,10 @@ import json
 import time
 from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, patch
-from urllib.error import URLError
 
 import jwt
 import pytest
+import requests
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi import HTTPException
@@ -14,6 +14,7 @@ from pydantic import AnyHttpUrl
 from pytest import MonkeyPatch
 
 from mex.backend.security import (
+    HTTP_TIMEOUT_SECONDS,
     _get_jwks_client,
     _get_oidc_metadata,
     has_oidc_access,
@@ -267,14 +268,25 @@ def test_jwks_unavailable_returns_503(make_token: Callable[..., str]) -> None:
 
 @pytest.mark.parametrize(
     "error",
-    [URLError("connection refused"), TimeoutError("timed out")],
-    ids=["url-error", "timeout"],
+    [
+        requests.ConnectionError("connection refused"),
+        requests.Timeout("timed out"),
+    ],
+    ids=["connection-error", "timeout"],
 )
 def test_discovery_unavailable_returns_503(
     make_token: Callable[..., str], error: Exception
 ) -> None:
     token = make_token()
-    with patch("mex.backend.security.urllib.request.urlopen", side_effect=error):
+    with patch("mex.backend.security.requests.get", side_effect=error):
+        assert_http_error(lambda: has_oidc_access(token=token), 503)
+
+
+def test_discovery_error_status_returns_503(make_token: Callable[..., str]) -> None:
+    token = make_token()
+    response = MagicMock()
+    response.raise_for_status.side_effect = requests.HTTPError("404 Not Found")
+    with patch("mex.backend.security.requests.get", return_value=response):
         assert_http_error(lambda: has_oidc_access(token=token), 503)
 
 
@@ -282,9 +294,8 @@ def test_discovery_invalid_document_returns_503(
     make_token: Callable[..., str],
 ) -> None:
     token = make_token()
-    response = MagicMock()
-    response.__enter__.return_value.read.return_value = b"<html>not json</html>"
-    with patch("mex.backend.security.urllib.request.urlopen", return_value=response):
+    response = MagicMock(content=b"<html>not json</html>")
+    with patch("mex.backend.security.requests.get", return_value=response):
         assert_http_error(lambda: has_oidc_access(token=token), 503)
 
 
@@ -302,13 +313,10 @@ def test_discovery_uses_issuer_and_jwks_uri_from_document(
     document = json.dumps(
         {"issuer": ISSUER, "jwks_uri": JWKS_URI, "token_endpoint": "ignored"}
     ).encode()
-    response = MagicMock()
-    response.__enter__.return_value.read.return_value = document
+    response = MagicMock(content=document)
     jwk = RSAAlgorithm.to_jwk(private_key.public_key(), as_dict=True)
     with (
-        patch(
-            "mex.backend.security.urllib.request.urlopen", return_value=response
-        ) as urlopen,
+        patch("mex.backend.security.requests.get", return_value=response) as get,
         patch(
             "jwt.PyJWKClient.fetch_data", return_value={"keys": [{**jwk, "kid": KID}]}
         ),
@@ -316,8 +324,9 @@ def test_discovery_uses_issuer_and_jwks_uri_from_document(
         assert has_oidc_access(token=make_token()) == "MaxM"
         assert has_oidc_access(token=make_token()) == "MaxM"
 
-    urlopen.assert_called_once()
-    assert urlopen.call_args.args[0] == f"{ISSUER}/.well-known/openid-configuration"
+    get.assert_called_once_with(
+        f"{ISSUER}/.well-known/openid-configuration", timeout=HTTP_TIMEOUT_SECONDS
+    )
     assert _get_jwks_client(JWKS_URI).uri == JWKS_URI
 
 

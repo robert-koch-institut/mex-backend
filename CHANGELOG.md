@@ -16,6 +16,9 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Changes
 
+- BREAKING: `testing-backend` verifies Bearer tokens against `MEX_OIDC_ISSUER_URL` and
+  serves the real `GET /v0/merged-person/self`, so consumers need slapd and dex
+
 ### Deprecated
 
 ### Removed

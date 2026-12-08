@@ -8,56 +8,26 @@ signature and claim verification and the group mapping all run unmocked.
 
 import json
 from collections import deque
-from typing import TYPE_CHECKING, Final, cast
+from typing import TYPE_CHECKING, cast
 
 import httpx
 import jwt
 import pytest
-from pytest import MonkeyPatch
 from starlette import status
 
 from mex.backend.auxiliary.helpers import cached_primary_source
 from mex.backend.graph.connector import GraphConnector
 from mex.backend.settings import BackendSettings
 from mex.common.models import MEX_PRIMARY_SOURCE_STABLE_TARGET_ID, ExtractedPerson
+from tests.conftest import (
+    MAX_M_OBJECT_GUID,
+    bearer,
+    dex_access_token,
+    fetch_dex_tokens,
+)
 
 if TYPE_CHECKING:
     from fastapi.testclient import TestClient
-
-# objectGUID of MaxM in assets/raw-data/ldap/data.ldif.TEMPLATE
-MAX_M_OBJECT_GUID: Final = "00000000-0000-4000-8000-0000000001b0"
-
-
-def fetch_dex_tokens(username: str, password: str) -> httpx.Response:
-    settings = BackendSettings.get()
-    issuer_url = str(settings.oidc_issuer_url).rstrip("/")
-    return httpx.post(
-        f"{issuer_url}/token",
-        data={
-            "grant_type": "password",
-            "username": username,
-            "password": password,
-            "scope": "openid profile groups email",
-            "client_id": settings.oidc_client_id,
-        },
-        timeout=10,
-    )
-
-
-def dex_access_token(username: str) -> str:
-    response = fetch_dex_tokens(username, f"{username}_password")
-    assert response.status_code == status.HTTP_200_OK, response.text
-    return str(response.json()["access_token"])
-
-
-@pytest.fixture
-def slapd_tls_unverified(monkeypatch: MonkeyPatch, settings: BackendSettings) -> None:
-    """Accept the self-signed certificate of the slapd mock for backend LDAP lookups."""
-    monkeypatch.setattr(settings, "verify_session", False)
-
-
-def bearer(token: str) -> dict[str, str]:
-    return {"Authorization": f"Bearer {token}"}
 
 
 def assign_identity(client: TestClient, token: str) -> httpx.Response:
