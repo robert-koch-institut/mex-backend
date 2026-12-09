@@ -33,15 +33,22 @@ def flush_graph_database(
 ) -> Status:
     """Flush the database.
 
-    Requires an API key with admin access. Flushing with a write key in debug mode is
-    still supported, but deprecated: those responses carry a `Deprecation` header.
+    Accepts an API key with admin access, when flushing is enabled explicitly with
+    `MEX_BACKEND_ENABLE_GRAPH_FLUSH`, just like in the main backend. Flushing with a
+    write key in debug mode is still supported, but deprecated: those responses carry
+    a `Deprecation` header.
     """
     settings = BackendSettings.get()
-    if APIKey(api_key) not in settings.backend_api_key_database.admin:
+    is_admin = APIKey(api_key) in settings.backend_api_key_database.admin
+    if not (is_admin and settings.backend_enable_graph_flush):
         if settings.debug is not True:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="refusing to flush the database",
+                detail=(
+                    "flushing the graph database is disabled"
+                    if is_admin
+                    else "refusing to flush the database"
+                ),
             )
         logger.warning(
             "DEPRECATED: flushing the graph with a write key in debug mode will be "

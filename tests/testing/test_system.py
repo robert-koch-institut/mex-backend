@@ -29,14 +29,49 @@ def test_flush_graph_database_forbidden(
     assert response.json() == {"detail": "Unauthorized API Key."}
 
 
-def test_flush_graph_database_refused(
-    testing_app_client_with_api_key_write_permission: TestClient,
+@pytest.fixture
+def enable_graph_flush(monkeypatch: MonkeyPatch, settings: BackendSettings) -> None:
+    """Enable the graph flush endpoint, which is disabled by default."""
+    monkeypatch.setattr(settings, "backend_enable_graph_flush", True)
+
+
+@pytest.mark.parametrize(
+    ("client_fixture", "enable_flush", "detail"),
+    [
+        (
+            "testing_app_client_with_api_key_write_permission",
+            False,
+            "refusing to flush the database",
+        ),
+        (
+            "testing_app_client_with_api_key_write_permission",
+            True,
+            "refusing to flush the database",
+        ),
+        (
+            "testing_app_client_with_api_key_admin_permission",
+            False,
+            "flushing the graph database is disabled",
+        ),
+    ],
+    ids=["write-key", "write-key-flush-enabled", "admin-key-flush-disabled"],
+)
+def test_flush_graph_database_refused(  # noqa: PLR0913, PLR0917
+    client_fixture: str,
+    enable_flush: bool,  # noqa: FBT001
+    detail: str,
+    request: pytest.FixtureRequest,
+    settings: BackendSettings,
+    monkeypatch: MonkeyPatch,
 ) -> None:
-    response = testing_app_client_with_api_key_write_permission.delete(
-        "/v0/_system/graph"
-    )
+    monkeypatch.setattr(settings, "debug", False)
+    monkeypatch.setattr(settings, "backend_enable_graph_flush", enable_flush)
+    client: TestClient = request.getfixturevalue(client_fixture)
+
+    response = client.delete("/v0/_system/graph")
+
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.text
-    assert response.json() == {"detail": "refusing to flush the database"}
+    assert response.json() == {"detail": detail}
     assert "Deprecation" not in response.headers
 
 
@@ -63,6 +98,7 @@ def test_flush_graph_database_with_write_key_is_deprecated(
 
 
 @pytest.mark.integration
+@pytest.mark.usefixtures("enable_graph_flush")
 def test_flush_graph_database_with_admin_key(
     testing_app_client_with_api_key_admin_permission: TestClient,
     settings: BackendSettings,

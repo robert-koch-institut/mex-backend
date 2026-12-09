@@ -12,8 +12,10 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - `admin` access level in `MEX_BACKEND_API_KEY_DATABASE`, admin keys may also write
   and read
 - `DELETE /_system/graph` in the main backend, requires an API key with `admin` access
+  and must be enabled with `MEX_BACKEND_ENABLE_GRAPH_FLUSH` (default: `false`)
 - testing backend's `DELETE /_system/graph` also accepts an API key with `admin`
-  access, without requiring `MEX_DEBUG`
+  access when enabled with `MEX_BACKEND_ENABLE_GRAPH_FLUSH`, without requiring
+  `MEX_DEBUG`
 
 ### Changes
 

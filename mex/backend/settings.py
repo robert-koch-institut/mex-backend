@@ -98,6 +98,14 @@ class BackendSettings(BaseSettings):
         description="Database of API keys.",
         validation_alias="MEX_BACKEND_API_KEY_DATABASE",
     )
+    backend_enable_graph_flush: bool = Field(
+        default=False,
+        description=(
+            "Enable `DELETE /_system/graph`, which irreversibly wipes the graph "
+            "database. Even with this enabled, an API key with admin access is needed."
+        ),
+        validation_alias="MEX_BACKEND_ENABLE_GRAPH_FLUSH",
+    )
     identity_provider: IdentityProvider = Field(
         IdentityProvider.GRAPH,
         description="Provider to assign identifiers to new model instances.",

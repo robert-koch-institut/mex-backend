@@ -206,11 +206,28 @@ def test_flush_graph_database_forbidden(
     assert mocked_graph.call_args_list == []
 
 
+def test_flush_graph_database_disabled(
+    client_with_api_key_admin_permission: TestClient,
+    mocked_graph: MockedGraph,
+    settings: BackendSettings,
+) -> None:
+    assert settings.backend_enable_graph_flush is False
+
+    response = client_with_api_key_admin_permission.delete("/v0/_system/graph")
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.text
+    assert response.json() == {"detail": "flushing the graph database is disabled"}
+    assert mocked_graph.call_args_list == []
+
+
 @pytest.mark.integration
 def test_flush_graph_database(
     client_with_api_key_admin_permission: TestClient,
     loaded_dummy_data: DummyData,
+    monkeypatch: MonkeyPatch,
+    settings: BackendSettings,
 ) -> None:
+    monkeypatch.setattr(settings, "backend_enable_graph_flush", True)
     dummy_identifiers = {
         str(loaded_dummy_data["activity_1"].identifier),
         str(loaded_dummy_data["unit_1"].identifier),
