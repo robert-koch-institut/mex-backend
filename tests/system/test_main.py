@@ -7,11 +7,14 @@ from starlette import status
 from valkey import Valkey
 from valkey.exceptions import ConnectionError as ValkeyConnectionError
 
+from mex.backend.auxiliary.constants import WIKIDATA_SOURCE_NAME
+from mex.backend.auxiliary.helpers import cached_primary_source
 from mex.backend.cache import (
     MemoryCacheConnector,
     ValkeyCacheConnector,
     get_cache_connector,
 )
+from mex.backend.graph.connector import GraphConnector
 from mex.backend.types import CacheConnectorType
 from mex.common.models import VersionStatus
 from mex.common.testing import Joker
@@ -220,6 +223,31 @@ def test_flush_graph_database_disabled(
     assert mocked_graph.call_args_list == []
 
 
+def test_flush_graph_database_flushes_caches(
+    client_with_api_key_admin_permission: TestClient,
+    mocked_graph: MockedGraph,  # noqa: ARG001
+    monkeypatch: MonkeyPatch,
+    settings: BackendSettings,
+) -> None:
+    monkeypatch.setattr(settings, "backend_enable_graph_flush", True)
+    flush_graph = Mock()
+    monkeypatch.setattr(GraphConnector, "flush", flush_graph)
+    cache = get_cache_connector()
+    cache.set_value("identity_key", VersionStatus(status="ok", version="1"))
+    helper_caches: dict[str, Mock] = {}
+    for name in ("cached_primary_source", "cached_organization"):
+        helper_caches[name] = Mock()
+        monkeypatch.setattr(f"mex.backend.system.main.{name}", helper_caches[name])
+
+    response = client_with_api_key_admin_permission.delete("/v0/_system/graph")
+
+    assert response.status_code == status.HTTP_200_OK, response.text
+    flush_graph.assert_called_once_with()
+    assert cache.get_value("identity_key") is None
+    for helper_cache in helper_caches.values():
+        helper_cache.cache_clear.assert_called_once_with()
+
+
 @pytest.mark.integration
 def test_flush_graph_database(
     client_with_api_key_admin_permission: TestClient,
@@ -228,6 +256,9 @@ def test_flush_graph_database(
     settings: BackendSettings,
 ) -> None:
     monkeypatch.setattr(settings, "backend_enable_graph_flush", True)
+    cache = get_cache_connector()
+    cache.set_value("identity_key", VersionStatus(status="ok", version="1"))
+    cached_primary_source(WIKIDATA_SOURCE_NAME)
     dummy_identifiers = {
         str(loaded_dummy_data["activity_1"].identifier),
         str(loaded_dummy_data["unit_1"].identifier),
@@ -242,3 +273,7 @@ def test_flush_graph_database(
     # the next connector re-seeds the primary sources, but the dummy data is gone
     graph_identifiers = {node.get("identifier") for node in get_graph()}
     assert dummy_identifiers.isdisjoint(graph_identifiers)
+
+    # caches derived from the graph are gone as well
+    assert cache.get_value("identity_key") is None
+    assert cached_primary_source.cache_info().currsize == 0

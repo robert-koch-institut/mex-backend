@@ -4,6 +4,7 @@ from pydantic import Field, SecretStr, model_validator
 
 from mex.backend.models import APIKeyDatabase
 from mex.backend.types import CacheConnectorType, MergedType
+from mex.common.exceptions import MExError
 from mex.common.settings import BaseSettings
 from mex.common.types import IdentityProvider
 
@@ -141,6 +142,21 @@ class BackendSettings(BaseSettings):
         return self
 
     @model_validator(mode="after")
+    def assert_graph_flush_is_not_parallelized(self) -> Self:
+        """Validate that the graph flush endpoint is only enabled for a single worker.
+
+        Rationale: Flushing the graph also resets in-process state, like the cached
+        auxiliary items and the flag that the graph schema was already seeded. A flush
+        request only reaches one worker, so with parallelization > 1 the other workers
+        would keep stale state. We only flush the graph in testing setups, which run a
+        single worker, so supporting parallelized flushes is not implemented.
+        """
+        if self.backend_enable_graph_flush and self.backend_api_parallelization > 1:
+            msg = "Flushing the graph is not implemented for parallelization > 1."
+            raise NotImplementedError(msg)
+        return self
+
+    @model_validator(mode="after")
     def assert_identity_provider_is_graph(self) -> Self:
         """Validate that the graph identity provider is configured.
 
@@ -154,3 +170,22 @@ class BackendSettings(BaseSettings):
             msg = "Identity provider must be set to graph."
             raise ValueError(msg)
         return self
+
+
+def assert_flush_is_allowed() -> None:
+    """Assert that flushing the graph database or the cache is allowed at all.
+
+    This is a safety net for every flush, independent of the caller: endpoints decide
+    who may flush, but no caller may flush unless the deployment allows it, either
+    with `MEX_BACKEND_ENABLE_GRAPH_FLUSH` or `MEX_DEBUG`.
+
+    Raises:
+        MExError: When neither flushing nor debug mode is enabled
+    """
+    settings = BackendSettings.get()
+    if not (settings.backend_enable_graph_flush or settings.debug):
+        msg = (
+            "flush was attempted without `MEX_BACKEND_ENABLE_GRAPH_FLUSH` "
+            "or `MEX_DEBUG` enabled"
+        )
+        raise MExError(msg)

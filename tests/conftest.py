@@ -294,14 +294,13 @@ def isolate_graph_database(
 @pytest.fixture(autouse=True)
 def isolate_cache_connector(
     is_integration_test: bool,  # noqa: FBT001
-    settings: BackendSettings,
-    monkeypatch: MonkeyPatch,
+    settings: BackendSettings,  # noqa: ARG001
 ) -> None:
     """Automatically flush the identity cache for integration testing."""
     if is_integration_test:
-        monkeypatch.setattr(settings, "debug", True)
         connector = get_cache_connector()
-        connector.flush()
+        # skip the flush safety net: tests reset the cache unconditionally
+        connector._flush()
 
 
 def get_graph() -> list[dict[str, Any]]:

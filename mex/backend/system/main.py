@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import PlainTextResponse
 from starlette import status
 
+from mex.backend.auxiliary.helpers import cached_organization, cached_primary_source
 from mex.backend.cache import get_cache_connector
 from mex.backend.graph.connector import GraphConnector, get_graph_status
 from mex.backend.security import has_admin_access
@@ -84,9 +85,14 @@ def flush_graph_database() -> Status:
 
     This is irreversible and therefore requires an API key with admin access, and
     must be enabled explicitly with `MEX_BACKEND_ENABLE_GRAPH_FLUSH`.
+    Caches derived from the graph are flushed as well, so they cannot serve
+    identities or skip ingesting items that no longer exist in the graph.
     """
     connector = GraphConnector.get()
     connector.flush()
     connector.close()
     CONNECTOR_STORE.pop(GraphConnector)
+    get_cache_connector().flush()
+    cached_primary_source.cache_clear()
+    cached_organization.cache_clear()
     return Status(status="ok")

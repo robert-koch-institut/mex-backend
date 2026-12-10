@@ -19,7 +19,14 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Changes
 
-- `GraphConnector.flush` no longer requires `MEX_DEBUG`, callers have to authorize it
+- `GraphConnector.flush`, `GraphConnector.flush_data` and `BaseCacheConnector.flush`
+  run when `MEX_BACKEND_ENABLE_GRAPH_FLUSH` or `MEX_DEBUG` is enabled and raise an
+  error otherwise, callers still have to authorize flushes (the cache flush used to
+  be silently skipped outside of `MEX_DEBUG`)
+- `DELETE /_system/graph` also flushes the identity cache and the cached auxiliary
+  primary sources and organizations, so they cannot serve stale data
+- enabling `MEX_BACKEND_ENABLE_GRAPH_FLUSH` with `MEX_BACKEND_API_PARALLELIZATION` > 1
+  raises a `NotImplementedError`, because other workers would keep stale state
 
 ### Deprecated
 

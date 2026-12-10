@@ -23,6 +23,7 @@ from mex.backend.graph.query import Query
 from mex.backend.models import ReferenceFilter
 from mex.backend.settings import BackendSettings
 from mex.backend.types import MergedType, ReferenceFieldName
+from mex.common.exceptions import MExError
 from mex.common.merged.main import create_merged_item
 from mex.common.models import (
     EXTRACTED_MODEL_CLASSES_BY_NAME,
@@ -2707,10 +2708,28 @@ def test_connector_flush(monkeypatch: MonkeyPatch, settings: BackendSettings) ->
     assert len(get_graph()) >= 10
 
     monkeypatch.setattr(settings, "debug", False)
+    monkeypatch.setattr(settings, "backend_enable_graph_flush", True)
     graph = GraphConnector.get()
     graph.flush()
 
     assert len(get_graph()) == 0
+
+
+@pytest.mark.parametrize("method", ["flush", "flush_data"])
+def test_connector_flush_not_allowed(
+    mocked_graph: MockedGraph,
+    monkeypatch: MonkeyPatch,
+    settings: BackendSettings,
+    method: str,
+) -> None:
+    monkeypatch.setattr(settings, "debug", False)
+    monkeypatch.setattr(settings, "backend_enable_graph_flush", False)
+    graph = GraphConnector.get()
+
+    with pytest.raises(MExError, match="flush was attempted without"):
+        getattr(graph, method)()
+
+    assert mocked_graph.call_args_list == []
 
 
 def test_get_graph_status(mocked_graph: MockedGraph) -> None:
