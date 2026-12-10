@@ -9,11 +9,30 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
+- `admin` access level in `MEX_BACKEND_API_KEY_DATABASE`, admin keys may also write
+  and read
+- `DELETE /_system/graph` in the main backend, requires an API key with `admin` access
+  and must be enabled with `MEX_BACKEND_ENABLE_GRAPH_FLUSH` (default: `false`)
+- testing backend's `DELETE /_system/graph` also accepts an API key with `admin`
+  access when enabled with `MEX_BACKEND_ENABLE_GRAPH_FLUSH`, without requiring
+  `MEX_DEBUG`
+
 ### Changes
 
+- `GraphConnector.flush`, `GraphConnector.flush_data` and `BaseCacheConnector.flush`
+  run when `MEX_BACKEND_ENABLE_GRAPH_FLUSH` or `MEX_DEBUG` is enabled and raise an
+  error otherwise, callers still have to authorize flushes (the cache flush used to
+  be silently skipped outside of `MEX_DEBUG`)
+- `DELETE /_system/graph` also flushes the identity cache and the cached auxiliary
+  primary sources and organizations, so they cannot serve stale data
+- enabling `MEX_BACKEND_ENABLE_GRAPH_FLUSH` with `MEX_BACKEND_API_PARALLELIZATION` > 1
+  raises a `NotImplementedError`, because other workers would keep stale state
 - new template https://github.com/robert-koch-institut/mex-template/releases/tag/2.2.0
 
 ### Deprecated
+
+- flushing the graph in the testing backend with a `write` key and `MEX_DEBUG`, use an
+  API key with `admin` access instead (such responses carry a `Deprecation` header)
 
 ### Removed
 

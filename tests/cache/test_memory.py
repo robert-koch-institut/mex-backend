@@ -7,6 +7,7 @@ from pydantic import BaseModel
 from pytest import MonkeyPatch
 
 from mex.backend.cache.memory import MemoryCacheConnector
+from mex.common.exceptions import MExError
 from mex.common.models import VersionStatus
 
 if TYPE_CHECKING:
@@ -68,10 +69,14 @@ def test_metrics(connector: MemoryCacheConnector) -> None:
     }
 
 
-def test_flush_in_debug_mode(
-    connector: MemoryCacheConnector, monkeypatch: MonkeyPatch, settings: BackendSettings
+@pytest.mark.parametrize("setting", ["debug", "backend_enable_graph_flush"])
+def test_flush(
+    connector: MemoryCacheConnector,
+    monkeypatch: MonkeyPatch,
+    settings: BackendSettings,
+    setting: str,
 ) -> None:
-    monkeypatch.setattr(settings, "debug", True)
+    monkeypatch.setattr(settings, setting, True)
     connector.set_value("test_key", DummyModel(name="test", value=42))
     connector.get_value("test_key")
 
@@ -85,20 +90,16 @@ def test_flush_in_debug_mode(
     assert connector.get_value("test_key") is None
 
 
-def test_flush_not_in_debug_mode(
+def test_flush_not_allowed(
     connector: MemoryCacheConnector, monkeypatch: MonkeyPatch, settings: BackendSettings
 ) -> None:
     monkeypatch.setattr(settings, "debug", False)
+    monkeypatch.setattr(settings, "backend_enable_graph_flush", False)
     connector.set_value("test_key", DummyModel(name="test", value=42))
-    connector.get_value("test_key")
 
-    connector.flush()
+    with pytest.raises(MExError, match="flush was attempted without"):
+        connector.flush()
 
-    assert connector.metrics() == {
-        "dbsize": 1,
-        "keyspace_hits_total": 1,
-        "keyspace_misses_total": 0,
-    }
     assert connector.get_value("test_key") is not None
 
 
