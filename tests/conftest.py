@@ -294,7 +294,6 @@ def isolate_graph_database(
 @pytest.fixture(autouse=True)
 def isolate_cache_connector(
     is_integration_test: bool,  # noqa: FBT001
-    settings: BackendSettings,  # noqa: ARG001
 ) -> None:
     """Automatically flush the identity cache for integration testing."""
     if is_integration_test:
