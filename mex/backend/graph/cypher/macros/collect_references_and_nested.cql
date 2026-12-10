@@ -22,7 +22,9 @@ Returns:
 
     For nested node references:
         [{
-            "value": dict (properties map of the referenced nested node),
+            "value": dict (properties map of the referenced nested node, with `language`
+                always present: neo4j drops null properties, and a missing key would
+                make `Text` re-run language detection on every read),
             "position": int (position attribute from the relationship),
             "label": str (type of the relationship)
         }, ...]
@@ -35,6 +37,6 @@ Returns:
     {value: referenced_merged_node.identifier, position:r.position, label: type(r)}
 ] + [
     (extracted_or_rule_node)-[r]->(referenced_nested_node:<<any_nested_label>>) |
-    {value: properties(referenced_nested_node), position:r.position, label: type(r)}
+    {value: referenced_nested_node{.*, language: referenced_nested_node.language}, position:r.position, label: type(r)}
 ]
 <%- endmacro %>

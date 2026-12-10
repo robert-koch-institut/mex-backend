@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from mex.backend.graph.query import QueryBuilder, render_constraints
+from mex.backend.graph.query import QueryBuilder, component_labels, render_constraints
 
 
 @pytest.fixture
@@ -208,7 +208,7 @@ CALL () {
             {value: referenced_merged_node.identifier, position:r.position, label: type(r)}
         ] + [
             (extracted_or_rule_node)-[r]->(referenced_nested_node:Link|Text|Location) |
-            {value: properties(referenced_nested_node), position:r.position, label: type(r)}
+            {value: referenced_nested_node{.*, language: referenced_nested_node.language}, position:r.position, label: type(r)}
         ] AS refs
     WITH
         collect(
@@ -241,7 +241,7 @@ CALL () {
             {value: referenced_merged_node.identifier, position:r.position, label: type(r)}
         ] + [
             (extracted_or_rule_node)-[r]->(referenced_nested_node:Link|Text|Location) |
-            {value: properties(referenced_nested_node), position:r.position, label: type(r)}
+            {value: referenced_nested_node{.*, language: referenced_nested_node.language}, position:r.position, label: type(r)}
         ] AS refs
     WITH
         collect(
@@ -377,7 +377,7 @@ CALL () {
             {value: referenced_merged_node.identifier, position:r.position, label: type(r)}
         ] + [
             (extracted_or_rule_node)-[r]->(referenced_nested_node:Link|Text|Location) |
-            {value: properties(referenced_nested_node), position:r.position, label: type(r)}
+            {value: referenced_nested_node{.*, language: referenced_nested_node.language}, position:r.position, label: type(r)}
         ] AS refs
     ORDER BY merged_node.identifier, extracted_or_rule_node.identifier, head(labels(extracted_or_rule_node)) ASC
     WITH
@@ -421,7 +421,7 @@ CALL () {
             {value: referenced_merged_node.identifier, position:r.position, label: type(r)}
         ] + [
             (extracted_or_rule_node)-[r]->(referenced_nested_node:Link|Text|Location) |
-            {value: properties(referenced_nested_node), position:r.position, label: type(r)}
+            {value: referenced_nested_node{.*, language: referenced_nested_node.language}, position:r.position, label: type(r)}
         ] AS refs
     ORDER BY merged_node.identifier, extracted_or_rule_node.identifier, head(labels(extracted_or_rule_node)) ASC
     WITH
@@ -481,6 +481,61 @@ def test_fetch_merged_items_anchored(query_builder: QueryBuilder) -> None:
     MATCH (anchor_component)-[:stableTargetId]->(merged_node:MergedVariable)
     WITH DISTINCT merged_node
     WHERE"""
+        )
+        == 2
+    )
+
+
+@pytest.mark.parametrize(
+    ("merged_labels", "expected"),
+    [
+        pytest.param(
+            ["MergedOrganizationalUnit"],
+            "ExtractedOrganizationalUnit|AdditiveOrganizationalUnit"
+            "|SubtractiveOrganizationalUnit|PreventiveOrganizationalUnit"
+            "|WorkflowOrganizationalUnit",
+            id="one-type",
+        ),
+        pytest.param(
+            ["MergedPerson", "MergedVariable"],
+            "ExtractedPerson|ExtractedVariable|AdditivePerson|AdditiveVariable"
+            "|SubtractivePerson|SubtractiveVariable|PreventivePerson|PreventiveVariable"
+            "|WorkflowPerson|WorkflowVariable",
+            id="two-types",
+        ),
+    ],
+)
+def test_component_labels(merged_labels: list[str], expected: str) -> None:
+    assert component_labels(merged_labels) == expected
+
+
+def test_fetch_merged_items_search_narrows_components(
+    query_builder: QueryBuilder,
+) -> None:
+    query = query_builder.fetch_merged_items(
+        filter_by_query_string=True,
+        filter_by_identifier=False,
+        filter_by_references=False,
+        reference_fields=[],
+        anchor_field=None,
+        merged_labels=["MergedVariable"],
+    )
+    rendered = query.render()
+
+    components = (
+        "ExtractedVariable|AdditiveVariable|SubtractiveVariable"
+        "|PreventiveVariable|WorkflowVariable"
+    )
+    assert (
+        rendered.count(
+            f"MATCH (hit:{components})-[:stableTargetId]->(merged_node:MergedVariable)"
+        )
+        == 2
+    )
+    assert (
+        rendered.count(
+            f"(extracted_or_rule_node:{components})-[:stableTargetId]->"
+            "(merged_node:MergedVariable)"
         )
         == 2
     )
@@ -604,7 +659,7 @@ WITH
         {value: referenced_merged_node.identifier, position:r.position, label: type(r)}
     ] + [
         (extracted_or_rule_node)-[r]->(referenced_nested_node:Link|Text|Location) |
-        {value: properties(referenced_nested_node), position:r.position, label: type(r)}
+        {value: referenced_nested_node{.*, language: referenced_nested_node.language}, position:r.position, label: type(r)}
     ] AS refs
 WITH
     merged_node,

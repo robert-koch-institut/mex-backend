@@ -202,6 +202,7 @@ class GraphConnector(BaseConnector):
         query: Query,
         /,
         access_mode: str = READ_ACCESS,
+        timeout: float | None = None,
         **parameters: Any,  # noqa: ANN401
     ) -> Result:
         """Send and commit a single graph transaction with retry configuration.
@@ -209,13 +210,17 @@ class GraphConnector(BaseConnector):
         Args:
             query: The query string or Query object to execute
             access_mode: Whether to run the query with read or write access
+            timeout: Seconds after which the server aborts the transaction,
+                or None to let it run until the session timeout. Queries served
+                on a request path should always set this, so a pathological
+                query cannot hold a pooled connection for `graph_session_timeout`
             **parameters: Query parameters to substitute in the Cypher query
 
         Returns:
             Result object containing query execution results and metadata
         """
         with self.driver.session(default_access_mode=access_mode) as session:
-            return Result(session.run(query.render(), parameters))
+            return Result(session.run(query.render(), parameters, timeout=timeout))
 
     def _run(
         self,
@@ -256,20 +261,49 @@ class GraphConnector(BaseConnector):
         satisfies all of them satisfies this one too. A filter looking for the absence
         of a reference has nothing to seek, so it cannot serve as the anchor.
 
+        A `hadPrimarySource` filter is picked last: primary sources tend to be
+        referenced by many items, and when the filter names the mex-editor primary
+        source, its anchor also has to take in every item with a rule.
+
         Args:
             raw_reference_filters: The reference filters the query was asked for
 
         Returns:
             The filter to anchor on, or None to fall back to scanning
         """
-        for reference_filter in raw_reference_filters:
-            # TODO(ND): remove this crutch as soon as we add hadPrimarySource to rules.
-            if reference_filter["field"] == "hadPrimarySource":
-                continue
-            if NO_REFERENCE_SENTINEL in reference_filter["identifiers"]:
-                continue
-            return reference_filter
-        return None
+        anchorable = [
+            reference_filter
+            for reference_filter in raw_reference_filters
+            if NO_REFERENCE_SENTINEL not in reference_filter["identifiers"]
+        ]
+        anchorable.sort(key=lambda f: f["field"] == "hadPrimarySource")
+        return anchorable[0] if anchorable else None
+
+    @staticmethod
+    def must_check_reference_filters(
+        raw_reference_filters: list[RawReferenceFilter],
+        anchor_filter: RawReferenceFilter | None,
+        query_string: str | None,
+    ) -> bool:
+        """Whether the query has to check the reference filters item by item.
+
+        The anchored match only reaches items that satisfy the anchor filter, so when
+        it is the only reference filter, checking it again is redundant. A full text
+        search takes precedence over the anchor, so it always needs the check.
+
+        Args:
+            raw_reference_filters: The reference filters the query was asked for
+            anchor_filter: The filter picked to anchor the match on, if any
+            query_string: Optional full text search query term
+
+        Returns:
+            Whether to render the per-item reference filter check
+        """
+        if not raw_reference_filters:
+            return False
+        return bool(
+            query_string or anchor_filter is None or len(raw_reference_filters) > 1
+        )
 
     def _fetch_extracted_or_rule_items(  # noqa: PLR0913, PLR0917
         self,
@@ -304,7 +338,9 @@ class GraphConnector(BaseConnector):
         query = query_builder.fetch_extracted_or_rule_items(
             filter_by_query_string=bool(query_string),
             filter_by_identifier=bool(identifier),
-            filter_by_references=bool(raw_reference_filters),
+            filter_by_references=self.must_check_reference_filters(
+                raw_reference_filters, anchor_filter, query_string
+            ),
             reference_fields=raw_reference_fields,
             anchor_field=anchor_filter["field"] if anchor_filter else None,
             # `entity_type` constrains the extracted or rule nodes, not the merged ones
@@ -454,7 +490,9 @@ class GraphConnector(BaseConnector):
         query = query_builder.fetch_merged_items(
             filter_by_query_string=bool(query_string),
             filter_by_identifier=bool(identifier),
-            filter_by_references=bool(raw_reference_filters),
+            filter_by_references=self.must_check_reference_filters(
+                raw_reference_filters, anchor_filter, query_string
+            ),
             reference_fields=raw_reference_fields,
             anchor_field=anchor_filter["field"] if anchor_filter else None,
             merged_labels=list(entity_type) if entity_type else None,
@@ -547,7 +585,12 @@ class GraphConnector(BaseConnector):
         | AnyRuleSetResponse
         | ExtractedPrimarySourceWithHardcodedIdentifiers,
     ) -> None:
-        """Ingest a single item in a database transaction."""
+        """Ingest a single item in a database transaction.
+
+        Args:
+            tx: Open transaction to run the queries in
+            model: Extracted model or rule set response to ingest
+        """
         query_builder = QueryBuilder.get()
         if isinstance(model, AnyRuleSetResponse):
             items_to_ingest: list[
