@@ -19,6 +19,11 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Fixed
 
+- testing backend's `POST /merged-person-from-login` no longer fails intermittently,
+  it looks up the ingested person by identifier instead of the eventually consistent
+  full text search index
+- flaky full text search tests, test fixtures wait for the search index to refresh
+
 ### Security
 
 ## [4.12.0] - 2026-12-08

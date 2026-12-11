@@ -458,11 +458,25 @@ def dummy_data(
     )
 
 
+def await_search_index_refresh() -> None:
+    """Wait until the full text search index has caught up with all ingested items.
+
+    The search index is eventually consistent (see `GraphConnector._seed_indices`),
+    so tests that search right after ingesting would otherwise race the index refresh
+    and intermittently find nothing.
+    """
+    connector = GraphConnector.get()
+    connector.driver.execute_query(
+        "CALL db.index.fulltext.awaitEventuallyConsistentIndexRefresh();"
+    )
+
+
 @pytest.fixture
 def loaded_dummy_data(dummy_data: DummyData) -> DummyData:
     """Ingest dummy data into the graph."""
     connector = GraphConnector.get()
     deque(connector.ingest_items(dummy_data.values()))  # type: ignore[arg-type]
+    await_search_index_refresh()
     return dummy_data
 
 
@@ -489,4 +503,5 @@ def loaded_artificial_data(
     """Ingest artificial data into the graph."""
     connector = GraphConnector.get()
     deque(connector.ingest_items(artificial_data))
+    await_search_index_refresh()
     return artificial_data
