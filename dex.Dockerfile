@@ -2,7 +2,7 @@
 
 # Dex with the MEx login theme. Only the web assets are baked in: the dex
 # config is environment-specific and mounted at runtime (see compose.yaml).
-FROM ghcr.io/dexidp/dex:v2.42.0@sha256:1b4a6eee8550240b0faedad04d984ca939513650e1d9bd423502c67355e3822f
+FROM ghcr.io/dexidp/dex:v2.46.1@sha256:65b72ca0f4b0bf6d4ada84ec21da8851782563404ac7b8f926923d27ceced9ab
 
 LABEL org.opencontainers.image.authors="mex@rki.de"
 LABEL org.opencontainers.image.base.name="ghcr.io/dexidp/dex"
