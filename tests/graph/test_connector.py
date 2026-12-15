@@ -2850,24 +2850,29 @@ def test_mocked_graph_delete_rule_set(mocked_graph: MockedGraph) -> None:
 def test_connector_flush(monkeypatch: MonkeyPatch, settings: BackendSettings) -> None:
     assert len(get_graph()) >= 10
 
-    monkeypatch.setattr(settings, "debug", True)
+    monkeypatch.setattr(settings, "debug", False)
+    monkeypatch.setattr(settings, "backend_enable_graph_flush", True)
     graph = GraphConnector.get()
     graph.flush()
 
     assert len(get_graph()) == 0
 
 
-@pytest.mark.integration
-def test_connector_flush_fails(
-    monkeypatch: MonkeyPatch, settings: BackendSettings
+@pytest.mark.parametrize("method", ["flush", "flush_data"])
+def test_connector_flush_not_allowed(
+    mocked_graph: MockedGraph,
+    monkeypatch: MonkeyPatch,
+    settings: BackendSettings,
+    method: str,
 ) -> None:
     monkeypatch.setattr(settings, "debug", False)
+    monkeypatch.setattr(settings, "backend_enable_graph_flush", False)
     graph = GraphConnector.get()
 
-    with pytest.raises(
-        MExError, match="database flush was attempted outside of debug mode"
-    ):
-        graph.flush()
+    with pytest.raises(MExError, match="flush was attempted without"):
+        getattr(graph, method)()
+
+    assert mocked_graph.call_args_list == []
 
 
 def test_get_graph_status(mocked_graph: MockedGraph) -> None:

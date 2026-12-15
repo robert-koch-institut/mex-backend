@@ -2,7 +2,7 @@ import json
 from abc import abstractmethod
 from typing import TYPE_CHECKING, Any, cast
 
-from mex.backend.settings import BackendSettings
+from mex.backend.settings import assert_flush_is_allowed
 from mex.common.connector import BaseConnector
 from mex.common.transform import MExEncoder
 
@@ -64,6 +64,11 @@ class BaseCacheConnector(BaseConnector):
         return {k: v for k, v in self._info().items() if isinstance(v, int)}
 
     def flush(self) -> None:
-        """Flush all stored data, but only when debug mode is enabled."""
-        if BackendSettings.get().debug is True:
-            self._flush()
+        """Flush all stored data.
+
+        Callers are responsible for authorizing this, e.g. `DELETE /_system/graph`
+        flushes the cache along with the graph database it mirrors. As a safety net,
+        this refuses to run unless flushing or debug mode is enabled.
+        """
+        assert_flush_is_allowed()
+        self._flush()

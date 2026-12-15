@@ -21,6 +21,15 @@ def testing_app_client_with_api_key_write_permission(
 
 
 @pytest.fixture
+def testing_app_client_with_api_key_admin_permission(
+    testing_app_client: TestClient,
+) -> TestClient:
+    """Return a fastAPI test client with admin permission initialized with our app."""
+    testing_app_client.headers.update({"X-API-Key": "admin_key"})
+    return testing_app_client
+
+
+@pytest.fixture
 def testing_app_client_with_api_key_read_permission(
     testing_app_client: TestClient,
 ) -> TestClient:
