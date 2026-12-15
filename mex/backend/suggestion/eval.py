@@ -21,7 +21,9 @@ require a graph with real data.
 """
 
 import json
+import logging
 import random
+import time
 from collections import defaultdict
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
@@ -47,9 +49,6 @@ if TYPE_CHECKING:
 
     from mex.backend.suggestion.models import FieldSuggestion, SuggestionResponse
     from mex.common.models import AnyAdditiveModel
-
-#: the search endpoint caps `limit` at 100 per call
-PAGE_SIZE = 100
 
 #: upper edge of each reliability bin
 RELIABILITY_BINS = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.01]
@@ -160,12 +159,14 @@ class EvalScores:
 @click.option("--seed", default=1, type=int)
 @click.option("--blend-weight", default=None, type=float)
 @click.option("--json-out", "json_out", default=None, type=str)
-def main(  # pragma: no cover
+@click.option("--verbose", "-v", is_flag=True, help="Report every suggestion call.")
+def main(  # noqa: PLR0913, PLR0917  # pragma: no cover
     entity_type: str,
     sample: int,
     seed: int,
     blend_weight: float | None,
     json_out: str | None,
+    verbose: bool,  # noqa: FBT001
 ) -> None:
     """Evaluate suggestions by leave-one-out over an existing graph.
 
@@ -175,7 +176,13 @@ def main(  # pragma: no cover
         seed: Random seed for sampling.
         blend_weight: Override the cohort blend weight, for parameter sweeps.
         json_out: Write the full report to this path as JSON.
+        verbose: Report the duration and signal sizes of every suggestion call.
+
+    Progress goes to stderr, so the report on stdout stays pipeable.
     """
+    # the full text procedure is deprecated in favour of SEARCH, and the driver
+    # warns about it on every neighbourhood query, burying the progress output
+    logging.getLogger("neo4j.notifications").setLevel(logging.ERROR)
     settings = BackendSettings.get()
     if blend_weight is not None:
         settings.suggestion_cohort_blend_weight = blend_weight
@@ -206,8 +213,11 @@ def main(  # pragma: no cover
         items, [*vocabulary_fields, *scored_reference_fields]
     )
 
-    for item in items:
-        _evaluate_item(
+    started = time.monotonic()
+    calls = 0
+    for index, item in enumerate(items, start=1):
+        item_started = time.monotonic()
+        item_calls = _evaluate_item(
             item,
             additive_class=additive_class,
             text_fields=text_fields,
@@ -216,6 +226,15 @@ def main(  # pragma: no cover
             scored_reference_fields=scored_reference_fields,
             majority=majority,
             scores=scores,
+            verbose=verbose,
+        )
+        calls += item_calls
+        elapsed = time.monotonic() - started
+        remaining = elapsed / index * (len(items) - index)
+        _progress(
+            f"[{index}/{len(items)}] {item.identifier}: {item_calls} calls in "
+            f"{time.monotonic() - item_started:.1f}s, {calls} calls in "
+            f"{elapsed:.0f}s total, ~{remaining:.0f}s left"
         )
 
     report = _build_report(scores, len(items))
@@ -236,22 +255,40 @@ def _evaluate_item(  # noqa: PLR0913
     scored_reference_fields: Sequence[str],
     majority: dict[str, str],
     scores: EvalScores,
-) -> None:
-    """Leave one item out and score its vocabulary and reference fields."""
+    verbose: bool = False,
+) -> int:
+    """Leave one item out and score its vocabulary and reference fields.
+
+    Returns:
+        How many suggestion calls the item took
+    """
     draft_fields = {
         name: getattr(item, name)
         for name in (*text_fields, *reference_fields)
         if getattr(item, name, None)
     }
 
+    calls = 0
+
     def suggest(fields: dict[str, Any], requested: Sequence[str]) -> SuggestionResponse:
-        return suggest_field_values_from_graph(
+        nonlocal calls
+        calls += 1
+        call_started = time.monotonic()
+        response = suggest_field_values_from_graph(
             additive=additive_class.model_validate(fields),
             requested_fields=[SuggestibleFieldName(name) for name in requested],
             exclude_identifier=str(item.identifier),
             limit=10,
             min_confidence=0.0,
         )
+        if verbose:
+            _progress(
+                f"  {', '.join(requested) or 'vocabularies'}: "
+                f"{time.monotonic() - call_started:.2f}s, "
+                f"cohort={response.cohortSize} "
+                f"neighbourhood={response.neighbourhoodSize}"
+            )
+        return response
 
     if vocabulary_fields:
         response = suggest(draft_fields, [])
@@ -270,29 +307,42 @@ def _evaluate_item(  # noqa: PLR0913
             (s for s in response.suggestions if str(s.field.value) == name), None
         )
         scores.add(name, "reference", suggestion, actual, majority.get(name))
+    return calls
 
 
 def _fetch_items(entity_type: str, sample: int, seed: int) -> list[Any]:
-    """Page through the graph and return a shuffled sample of merged items.
+    """Return a seeded random sample of merged items, fetching only those.
 
-    The search endpoint caps `limit` at 100 per call, so a sample larger than
-    that has to be paged rather than asked for in one go.
+    The fetch query orders by identifier and paginates before it merges any
+    components, so a page of one at a random offset costs one merged item. That
+    keeps the sample cheap on a large graph, where paging through and merging
+    every item only to keep a few hundred of them never finishes.
     """
+    total = search_merged_items_in_graph(
+        entity_type=[entity_type], limit=1, validation=Validation.IGNORE
+    ).total
+    offsets = random.Random(seed).sample(range(total), min(sample, total))  # noqa: S311
     items: list[Any] = []
-    skip = 0
-    while True:
+    started = time.monotonic()
+    for offset in offsets:
         container = search_merged_items_in_graph(
             entity_type=[entity_type],
-            skip=skip,
-            limit=PAGE_SIZE,
+            skip=offset,
+            limit=1,
             validation=Validation.IGNORE,
         )
+        # empty when the merged item fails validation, e.g. lacks a required field
         items.extend(container.items)
-        skip += PAGE_SIZE
-        if skip >= container.total or not container.items:
-            break
-    random.Random(seed).shuffle(items)  # noqa: S311 - sampling, not crypto
-    return items[:sample]
+        _progress(
+            f"fetched {len(items)}/{len(offsets)} sampled of {total} {entity_type} "
+            f"items in {time.monotonic() - started:.0f}s"
+        )
+    return items
+
+
+def _progress(message: str) -> None:
+    """Report progress on stderr, keeping stdout for the report."""
+    click.echo(message, err=True)
 
 
 def _as_list(value: Any) -> list[Any]:  # noqa: ANN401

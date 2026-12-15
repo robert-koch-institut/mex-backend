@@ -13,6 +13,7 @@ from mex.backend.suggestion.eval import (
     _concept_uris,
     _echo_report,
     _evaluate_item,
+    _fetch_items,
     compute_brier_score,
     compute_hit_at_k,
     compute_reciprocal_rank,
@@ -222,7 +223,7 @@ def test_evaluate_item_leaves_out_one_reference_at_a_time(
     )
     scores = EvalScores()
 
-    _evaluate_item(
+    call_count = _evaluate_item(
         item,
         additive_class=AdditiveResource,
         text_fields=["title"],
@@ -233,6 +234,7 @@ def test_evaluate_item_leaves_out_one_reference_at_a_time(
         scores=scores,
     )
 
+    assert call_count == len(calls) == 3
     vocabulary_call, unit_call, contributing_call = calls  # no call for `contributor`
     assert vocabulary_call["requested_fields"] == []
     assert vocabulary_call["additive"].unitInCharge == [UNIT]
@@ -277,3 +279,38 @@ def test_echo_report(capsys: CaptureFixture[str]) -> None:
     assert "+0.4" in captured
     assert "lift" in captured
     assert "cohort=0.8/1" in captured
+
+
+def test_fetch_items_fetches_only_the_sampled_offsets(monkeypatch: MonkeyPatch) -> None:
+    """A big graph must not be paged and merged in full to draw a small sample."""
+    corpus = [SimpleNamespace(identifier=f"item-{index}") for index in range(1000)]
+    calls: list[tuple[int, int]] = []
+
+    def fake_search(**kwargs: Any) -> SimpleNamespace:  # noqa: ANN401
+        skip, limit = kwargs.get("skip", 0), kwargs["limit"]
+        calls.append((skip, limit))
+        return SimpleNamespace(items=corpus[skip : skip + limit], total=len(corpus))
+
+    monkeypatch.setattr(suggestion_eval, "search_merged_items_in_graph", fake_search)
+
+    items = _fetch_items("MergedResource", sample=5, seed=1)
+
+    assert len(items) == 5
+    assert len({item.identifier for item in items}) == 5
+    assert len(calls) == 6  # one for the total, one per sampled item
+    assert all(limit == 1 for _, limit in calls)
+    assert _fetch_items("MergedResource", sample=5, seed=1) == items  # reproducible
+
+
+def test_fetch_items_caps_the_sample_at_the_corpus_size(
+    monkeypatch: MonkeyPatch,
+) -> None:
+    corpus = [SimpleNamespace(identifier="only")]
+
+    def fake_search(**kwargs: Any) -> SimpleNamespace:  # noqa: ANN401
+        skip = kwargs.get("skip", 0)
+        return SimpleNamespace(items=corpus[skip : skip + 1], total=len(corpus))
+
+    monkeypatch.setattr(suggestion_eval, "search_merged_items_in_graph", fake_search)
+
+    assert _fetch_items("MergedResource", sample=200, seed=1) == corpus
