@@ -8,7 +8,10 @@ from pytest import MonkeyPatch
 from mex.backend.cache import get_cache_connector
 from mex.backend.graph.connector import GraphConnector
 from mex.backend.settings import BackendSettings
-from mex.backend.suggestion.constants import CORPUS_PRIOR_CACHE_PREFIX
+from mex.backend.suggestion.constants import (
+    CORPUS_PRIOR_CACHE_PREFIX,
+    MAX_QUERY_TERMS,
+)
 from mex.backend.suggestion.helpers import (
     _CORPUS_PRIOR_REFRESH,
     CachedAggregations,
@@ -42,6 +45,24 @@ def test_derive_query_string_joins_text_and_string_fields() -> None:
     assert "Kohortenstudie" in query_string
     assert "Eine Studie" in query_string
     assert r"\/" in query_string  # the doi's slashes are escaped
+
+
+def test_derive_query_string_puts_indexed_fields_first() -> None:
+    """A long description must not crowd the title out of the capped query."""
+    additive = AdditiveResource(
+        description=[
+            Text(
+                value=" ".join(f"wort{index}" for index in range(500)),
+                language=TextLanguage.DE,
+            )
+        ],
+        title=[Text(value="Kohortenstudie", language=TextLanguage.DE)],
+    )
+
+    query_string = derive_query_string(additive)
+
+    assert query_string.split()[0] == "Kohortenstudie"
+    assert len(query_string.split()) == MAX_QUERY_TERMS
 
 
 def test_derive_query_string_is_empty_without_text() -> None:

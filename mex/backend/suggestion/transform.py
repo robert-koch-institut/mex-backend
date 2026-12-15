@@ -2,8 +2,12 @@ import re
 from dataclasses import dataclass
 from typing import Any, Final
 
+from mex.backend.suggestion.constants import MAX_QUERY_TERMS
+
 LUCENE_SPECIAL_CHARACTERS: Final = re.compile(r'(&&|\|\||[+\-!(){}\[\]^"~*?:\\/])')
 LUCENE_RESERVED_WORDS: Final = frozenset({"AND", "OR", "NOT", "TO"})
+#: word runs, an upper bound on the terms the analyzer splits a token into
+WORD_RUNS: Final = re.compile(r"\w+")
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,17 +40,31 @@ def escape_query_string(value: str) -> str:
     operators are dropped, which keeps the default or-of-terms behaviour that a
     typeahead wants instead of degrading into a strict phrase query.
 
+    Repeated tokens are dropped, case insensitively, and the rest is capped at
+    `MAX_QUERY_TERMS`, because the index expands each term into one clause per
+    searchable field and lucene refuses queries beyond its clause limit. The
+    analyzer splits a token such as "Müller-Lüdenscheidt" into several terms,
+    so each token is charged its word runs, which never undercounts for latin
+    script. The cap keeps the earliest tokens, so put the best evidence first.
+
     Args:
         value: Raw text from the draft item, possibly mid-word or unbalanced
 
     Returns:
         An escaped query string, or an empty string if nothing searchable is left
     """
-    return " ".join(
-        LUCENE_SPECIAL_CHARACTERS.sub(r"\\\1", token)
-        for token in value.split()
-        if token not in LUCENE_RESERVED_WORDS
-    )
+    seen: set[str] = set()
+    tokens: list[str] = []
+    term_count = 0
+    for token in value.split():
+        if token in LUCENE_RESERVED_WORDS or token.casefold() in seen:
+            continue
+        term_count += len(WORD_RUNS.findall(token))
+        if term_count > MAX_QUERY_TERMS:
+            break
+        seen.add(token.casefold())
+        tokens.append(LUCENE_SPECIAL_CHARACTERS.sub(r"\\\1", token))
+    return " ".join(tokens)
 
 
 def transform_aggregations(

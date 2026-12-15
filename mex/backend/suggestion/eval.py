@@ -1,9 +1,15 @@
-"""Offline evaluation of vocabulary suggestions against a real graph.
+"""Offline evaluation of vocabulary and reference suggestions against a graph.
 
 Runs leave-one-out over the items already in whatever graph `MEX_GRAPH_URL`
 points at: for each sampled item, rebuild the draft a user would have typed
 from the item's own text and references, ask for suggestions with that item
 excluded, and check whether its actual values come back.
+
+Vocabulary fields are scored from one request per item, with every reference
+in the draft. Reference fields cannot be: a field already in the draft is not
+ranked, and dropping all references would also drop the cohort they condition.
+So each populated reference field is scored from its own request, whose draft
+lacks only that field. That mirrors a user filling in the form field by field.
 
 What this can establish, and what it cannot, depends entirely on the graph it
 is pointed at. On artificial data, where vocabulary values are drawn at random,
@@ -17,13 +23,16 @@ require a graph with real data.
 import json
 import random
 from collections import defaultdict
-from typing import TYPE_CHECKING, Any
+from dataclasses import dataclass
+from dataclasses import field as dataclass_field
+from typing import TYPE_CHECKING, Any, Literal
 
 import click
 
 from mex.backend.merged.helpers import search_merged_items_in_graph
 from mex.backend.settings import BackendSettings
 from mex.backend.suggestion.helpers import suggest_field_values_from_graph
+from mex.backend.types import SUGGESTIBLE_FIELDS_BY_CLASS_NAME, SuggestibleFieldName
 from mex.common.fields import (
     REFERENCE_FIELDS_BY_CLASS_NAME,
     TEXT_FIELDS_BY_CLASS_NAME,
@@ -35,6 +44,9 @@ from mex.common.types import Validation
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+
+    from mex.backend.suggestion.models import FieldSuggestion, SuggestionResponse
+    from mex.common.models import AnyAdditiveModel
 
 #: the search endpoint caps `limit` at 100 per call
 PAGE_SIZE = 100
@@ -93,6 +105,55 @@ def compute_brier_score(observations: Sequence[tuple[float, bool]]) -> float:
     )
 
 
+FieldKind = Literal["vocabulary", "reference"]
+
+
+@dataclass
+class EvalScores:
+    """Per field leave-one-out outcomes, accumulated across sampled items."""
+
+    kinds: dict[str, FieldKind] = dataclass_field(default_factory=dict)
+    hits: defaultdict[str, list[tuple[float, float, float]]] = dataclass_field(
+        default_factory=lambda: defaultdict(list)
+    )
+    baseline_hits: defaultdict[str, list[float]] = dataclass_field(
+        default_factory=lambda: defaultdict(list)
+    )
+    observations: defaultdict[str, list[tuple[float, bool]]] = dataclass_field(
+        default_factory=lambda: defaultdict(list)
+    )
+    #: hit@1 per dominating evidence set, so a strong cohort cannot hide a
+    #: useless corpus prior, nor the other way round
+    hits_by_source: defaultdict[str, defaultdict[str, list[float]]] = dataclass_field(
+        default_factory=lambda: defaultdict(lambda: defaultdict(list))
+    )
+
+    def add(
+        self,
+        field_name: str,
+        kind: FieldKind,
+        suggestion: FieldSuggestion | None,
+        actual: Sequence[str],
+        majority: str | None,
+    ) -> None:
+        """Score one field of one item against its actual values."""
+        self.kinds[field_name] = kind
+        ranked = [c.value for c in suggestion.candidates] if suggestion else []
+        hit_1 = compute_hit_at_k(ranked, actual, 1)
+        self.hits[field_name].append(
+            (
+                hit_1,
+                compute_hit_at_k(ranked, actual, 3),
+                compute_reciprocal_rank(ranked, actual),
+            )
+        )
+        self.baseline_hits[field_name].append(float(majority in actual))
+        if suggestion and suggestion.candidates:
+            top = suggestion.candidates[0]
+            self.observations[field_name].append((top.confidence, top.value in actual))
+            self.hits_by_source[field_name][suggestion.source.value].append(hit_1)
+
+
 @click.command()
 @click.option("--entity-type", default="MergedResource", type=str)
 @click.option("--sample", default=200, type=int)
@@ -106,7 +167,7 @@ def main(  # pragma: no cover
     blend_weight: float | None,
     json_out: str | None,
 ) -> None:
-    """Evaluate vocabulary suggestions by leave-one-out over an existing graph.
+    """Evaluate suggestions by leave-one-out over an existing graph.
 
     Args:
         entity_type: Merged entity type to evaluate, e.g. MergedResource.
@@ -119,17 +180,19 @@ def main(  # pragma: no cover
     if blend_weight is not None:
         settings.suggestion_cohort_blend_weight = blend_weight
 
-    stem_type = entity_type.removeprefix("Merged")
-    additive_class = ADDITIVE_MODEL_CLASSES_BY_NAME[
-        ensure_prefix(stem_type, "Additive")
-    ]
+    additive_name = ensure_prefix(entity_type.removeprefix("Merged"), "Additive")
+    additive_class = ADDITIVE_MODEL_CLASSES_BY_NAME[additive_name]
     vocabulary_fields = VOCABULARY_FIELDS_BY_CLASS_NAME[entity_type]
     text_fields = TEXT_FIELDS_BY_CLASS_NAME[entity_type]
-    reference_fields = REFERENCE_FIELDS_BY_CLASS_NAME[
-        ensure_prefix(stem_type, "Additive")
+    reference_fields = REFERENCE_FIELDS_BY_CLASS_NAME[additive_name]
+    # provenance references are never suggested, so they are not scored either
+    scored_reference_fields = [
+        name
+        for name in SUGGESTIBLE_FIELDS_BY_CLASS_NAME[additive_name]
+        if name in reference_fields
     ]
-    if not vocabulary_fields:
-        click.echo(f"{entity_type} has no vocabulary fields, nothing to evaluate")
+    if not vocabulary_fields and not scored_reference_fields:
+        click.echo(f"{entity_type} has no suggestible fields, nothing to evaluate")
         return
 
     items = _fetch_items(entity_type, sample, seed)
@@ -138,51 +201,75 @@ def main(  # pragma: no cover
         return
     click.echo(f"evaluating {len(items)} {entity_type} items")
 
-    hits: defaultdict[str, list[tuple[float, float, float]]] = defaultdict(list)
-    observations: defaultdict[str, list[tuple[float, bool]]] = defaultdict(list)
-    baseline_hits: defaultdict[str, list[float]] = defaultdict(list)
-    majority = _compute_majority_baseline(items, vocabulary_fields)
+    scores = EvalScores()
+    majority = _compute_majority_baseline(
+        items, [*vocabulary_fields, *scored_reference_fields]
+    )
 
     for item in items:
-        draft = additive_class.model_validate(
-            {
-                field: getattr(item, field)
-                for field in (*text_fields, *reference_fields)
-                if getattr(item, field, None)
-            }
+        _evaluate_item(
+            item,
+            additive_class=additive_class,
+            text_fields=text_fields,
+            reference_fields=reference_fields,
+            vocabulary_fields=vocabulary_fields,
+            scored_reference_fields=scored_reference_fields,
+            majority=majority,
+            scores=scores,
         )
-        response = suggest_field_values_from_graph(
-            additive=draft,
-            requested_fields=[],
-            exclude_identifier=str(item.identifier),
-            limit=10,
-            min_confidence=0.0,
-        )
-        by_field = {str(s.field.value): s for s in response.suggestions}
-        for field in vocabulary_fields:
-            actual = _concept_uris(getattr(item, field, None))
-            if not actual:
-                continue
-            suggestion = by_field.get(field)
-            ranked = [c.value for c in suggestion.candidates] if suggestion else []
-            hits[field].append(
-                (
-                    compute_hit_at_k(ranked, actual, 1),
-                    compute_hit_at_k(ranked, actual, 3),
-                    compute_reciprocal_rank(ranked, actual),
-                )
-            )
-            baseline_hits[field].append(float(majority.get(field) in actual))
-            if suggestion and suggestion.candidates:
-                top = suggestion.candidates[0]
-                observations[field].append((top.confidence, top.value in actual))
 
-    report = _build_report(hits, baseline_hits, observations, len(items))
+    report = _build_report(scores, len(items))
     _echo_report(report)
     if json_out:
         with open(json_out, "w") as handle:  # noqa: PTH123
             json.dump(report, handle, indent=2)
         click.echo(f"wrote {json_out}")
+
+
+def _evaluate_item(  # noqa: PLR0913
+    item: Any,  # noqa: ANN401
+    *,
+    additive_class: type[AnyAdditiveModel],
+    text_fields: Sequence[str],
+    reference_fields: Sequence[str],
+    vocabulary_fields: Sequence[str],
+    scored_reference_fields: Sequence[str],
+    majority: dict[str, str],
+    scores: EvalScores,
+) -> None:
+    """Leave one item out and score its vocabulary and reference fields."""
+    draft_fields = {
+        name: getattr(item, name)
+        for name in (*text_fields, *reference_fields)
+        if getattr(item, name, None)
+    }
+
+    def suggest(fields: dict[str, Any], requested: Sequence[str]) -> SuggestionResponse:
+        return suggest_field_values_from_graph(
+            additive=additive_class.model_validate(fields),
+            requested_fields=[SuggestibleFieldName(name) for name in requested],
+            exclude_identifier=str(item.identifier),
+            limit=10,
+            min_confidence=0.0,
+        )
+
+    if vocabulary_fields:
+        response = suggest(draft_fields, [])
+        by_field = {str(s.field.value): s for s in response.suggestions}
+        for name in vocabulary_fields:
+            if actual := _concept_uris(getattr(item, name, None)):
+                scores.add(
+                    name, "vocabulary", by_field.get(name), actual, majority.get(name)
+                )
+    for name in scored_reference_fields:
+        if not (actual := _concept_uris(getattr(item, name, None))):
+            continue
+        left_out = {key: value for key, value in draft_fields.items() if key != name}
+        response = suggest(left_out, [name])
+        suggestion = next(
+            (s for s in response.suggestions if str(s.field.value) == name), None
+        )
+        scores.add(name, "reference", suggestion, actual, majority.get(name))
 
 
 def _fetch_items(entity_type: str, sample: int, seed: int) -> list[Any]:
@@ -218,7 +305,7 @@ def _as_list(value: Any) -> list[Any]:  # noqa: ANN401
 
 
 def _concept_uris(value: Any) -> list[str]:  # noqa: ANN401
-    """Return the concept URIs of a vocabulary field value.
+    """Return the concept URIs of a vocabulary, or identifiers of a reference value.
 
     Vocabulary values are enum members whose `str()` is the member name, not
     the URI the suggestions are keyed by, so unwrapping `.value` is required
@@ -245,28 +332,39 @@ def _compute_majority_baseline(
     }
 
 
-def _build_report(
-    hits: dict[str, list[tuple[float, float, float]]],
-    baseline_hits: dict[str, list[float]],
-    observations: dict[str, list[tuple[float, bool]]],
-    sampled: int,
-) -> dict[str, Any]:
-    """Assemble per field metrics into a serializable report."""
+def _build_report(scores: EvalScores, sampled: int) -> dict[str, Any]:
+    """Assemble per field metrics into a serializable report.
+
+    Vocabulary fields come before reference fields: their candidate spaces
+    differ by orders of magnitude, so their hit rates are not comparable.
+    """
     fields = []
-    for field, scores in sorted(hits.items()):
-        hit_1 = sum(s[0] for s in scores) / len(scores)
-        baseline = sum(baseline_hits[field]) / len(baseline_hits[field])
+    for name in sorted(scores.hits, key=lambda n: (scores.kinds[n] != "vocabulary", n)):
+        field_hits = scores.hits[name]
+        hit_1 = sum(h[0] for h in field_hits) / len(field_hits)
+        baseline = sum(scores.baseline_hits[name]) / len(scores.baseline_hits[name])
+        observations = scores.observations.get(name, [])
         fields.append(
             {
-                "field": field,
-                "coverage": round(len(scores) / sampled, 4),
+                "field": name,
+                "kind": scores.kinds[name],
+                "coverage": round(len(field_hits) / sampled, 4),
                 "hitAt1": round(hit_1, 4),
-                "hitAt3": round(sum(s[1] for s in scores) / len(scores), 4),
-                "mrr": round(sum(s[2] for s in scores) / len(scores), 4),
+                "hitAt3": round(sum(h[1] for h in field_hits) / len(field_hits), 4),
+                "mrr": round(sum(h[2] for h in field_hits) / len(field_hits), 4),
                 "majorityBaseline": round(baseline, 4),
                 "lift": round(hit_1 - baseline, 4),
-                "brier": compute_brier_score(observations.get(field, [])),
-                "reliability": compute_reliability_bins(observations.get(field, [])),
+                "brier": compute_brier_score(observations),
+                "reliability": compute_reliability_bins(observations),
+                "bySource": {
+                    source: {
+                        "predictions": len(source_hits),
+                        "hitAt1": round(sum(source_hits) / len(source_hits), 4),
+                    }
+                    for source, source_hits in sorted(
+                        scores.hits_by_source.get(name, {}).items()
+                    )
+                },
             }
         )
     return {"sampled": sampled, "fields": fields}
@@ -275,16 +373,21 @@ def _build_report(
 def _echo_report(report: dict[str, Any]) -> None:
     """Print the report as a table, lift last because it is the decision."""
     header = (
-        f"{'field':32} {'cov':>6} {'hit@1':>6} {'hit@3':>6} "
-        f"{'mrr':>6} {'base':>6} {'lift':>7} {'brier':>6}"
+        f"{'field':32} {'kind':>10} {'cov':>6} {'hit@1':>6} {'hit@3':>6} "
+        f"{'mrr':>6} {'base':>6} {'lift':>7} {'brier':>6}  hit@1 by source"
     )
     click.echo(header)
     click.echo("-" * len(header))
-    for field in report["fields"]:
+    for row in report["fields"]:
+        by_source = " ".join(
+            f"{source}={stats['hitAt1']}/{stats['predictions']}"
+            for source, stats in row["bySource"].items()
+        )
         click.echo(
-            f"{field['field']:32} {field['coverage']:>6} {field['hitAt1']:>6} "
-            f"{field['hitAt3']:>6} {field['mrr']:>6} {field['majorityBaseline']:>6} "
-            f"{field['lift']:>+7} {field['brier']:>6}"
+            f"{row['field']:32} {row['kind']:>10} {row['coverage']:>6} "
+            f"{row['hitAt1']:>6} {row['hitAt3']:>6} {row['mrr']:>6} "
+            f"{row['majorityBaseline']:>6} {row['lift']:>+7} {row['brier']:>6}  "
+            f"{by_source}"
         )
     click.echo(
         "\nlift is hit@1 minus the always-guess-the-most-common baseline: "

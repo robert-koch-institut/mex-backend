@@ -33,6 +33,7 @@ from mex.backend.types import (
 )
 from mex.common.fields import (
     REFERENCE_FIELDS_BY_CLASS_NAME,
+    SEARCHABLE_FIELDS,
     STRING_FIELDS_BY_CLASS_NAME,
     TEXT_FIELDS_BY_CLASS_NAME,
     VOCABULARIES_BY_FIELDS_BY_CLASS_NAMES,
@@ -84,14 +85,19 @@ def derive_query_string(additive: AnyAdditiveModel) -> str:
     Both text and plain string fields are used, so the caller does not have to
     know which shape a given field has. The result is escaped, because a draft
     is by definition half typed and lucene would otherwise refuse to parse it.
+
+    Fields the full text index itself holds, such as `title`, come first: the
+    query is capped at a few dozen terms, and a long description must not crowd
+    out the terms most likely to match a stored item.
     """
     class_name = additive.entityType
+    field_names = [
+        *TEXT_FIELDS_BY_CLASS_NAME[class_name],
+        *STRING_FIELDS_BY_CLASS_NAME[class_name],
+    ]
     raw_values = _iter_field_values(
         additive,
-        [
-            *TEXT_FIELDS_BY_CLASS_NAME[class_name],
-            *STRING_FIELDS_BY_CLASS_NAME[class_name],
-        ],
+        sorted(field_names, key=lambda name: name not in SEARCHABLE_FIELDS),
     )
     return escape_query_string(
         " ".join(str(getattr(value, "value", value)) for value in raw_values if value)

@@ -1,5 +1,7 @@
 from typing import Final
 
+from mex.common.fields import SEARCHABLE_FIELDS
+
 #: how many raw lucene hits to pull before resolving them to merged items
 NEIGHBOURHOOD_HIT_LIMIT: Final = 200
 #: how many top scoring merged items are allowed to vote
@@ -18,3 +20,9 @@ MAX_CANDIDATE_LIMIT: Final = 10
 SUGGESTION_QUERY_TIMEOUT: Final = 2.0
 #: cache key prefix for the corpus wide prior
 CORPUS_PRIOR_CACHE_PREFIX: Final = "suggestion-corpus-prior-v2"
+#: lucene's default `IndexSearcher.maxClauseCount`, which neo4j does not raise
+LUCENE_MAX_CLAUSE_COUNT: Final = 1024
+#: how many terms a full text query may hold. the index spans every searchable
+#: field, so each term expands into one clause per field, and a draft with a
+#: long description would otherwise fail with `TooManyClauses`
+MAX_QUERY_TERMS: Final = LUCENE_MAX_CLAUSE_COUNT // len(SEARCHABLE_FIELDS)

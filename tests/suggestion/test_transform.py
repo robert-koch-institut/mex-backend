@@ -1,5 +1,6 @@
 import pytest
 
+from mex.backend.suggestion.constants import MAX_QUERY_TERMS
 from mex.backend.suggestion.transform import (
     FieldAggregation,
     Neighbour,
@@ -24,10 +25,28 @@ from mex.backend.suggestion.transform import (
         pytest.param("NOT", "", id="only a reserved word"),
         pytest.param("   ", "", id="only whitespace"),
         pytest.param("", "", id="empty"),
+        pytest.param("Studie studie STUDIE Daten", "Studie Daten", id="repeats"),
     ],
 )
 def test_escape_query_string(raw: str, expected: str) -> None:
     assert escape_query_string(raw) == expected
+
+
+def test_escape_query_string_caps_the_term_count() -> None:
+    raw = " ".join(f"wort{index}" for index in range(MAX_QUERY_TERMS * 3))
+
+    terms = escape_query_string(raw).split()
+
+    assert len(terms) == MAX_QUERY_TERMS
+    assert terms[0] == "wort0"  # the earliest terms are kept
+
+
+def test_escape_query_string_charges_split_tokens_per_term() -> None:
+    raw = " ".join(f"a{index}-b{index}-c{index}" for index in range(MAX_QUERY_TERMS))
+
+    tokens = escape_query_string(raw).split()
+
+    assert len(tokens) == MAX_QUERY_TERMS // 3
 
 
 def test_transform_aggregations() -> None:

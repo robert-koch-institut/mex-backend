@@ -1,20 +1,36 @@
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
-from pytest import CaptureFixture
+from pytest import CaptureFixture, MonkeyPatch
 
+from mex.backend.suggestion import eval as suggestion_eval
 from mex.backend.suggestion.eval import (
+    EvalScores,
     _as_list,
     _build_report,
     _compute_majority_baseline,
     _concept_uris,
     _echo_report,
+    _evaluate_item,
     compute_brier_score,
     compute_hit_at_k,
     compute_reciprocal_rank,
     compute_reliability_bins,
 )
+from mex.backend.suggestion.models import (
+    FieldSuggestion,
+    SuggestionCandidate,
+    SuggestionResponse,
+    SuggestionSource,
+)
+from mex.backend.types import MergedType, SuggestibleFieldName
+from mex.common.models import AdditiveResource
 from mex.common.types import Theme
+
+PUBLIC_HEALTH = "https://mex.rki.de/item/theme-1"
+UNIT = "bFQoRhcVH5DHUq"
+OTHER_UNIT = "cFQoRhcVH5DHUq"
 
 
 @pytest.mark.parametrize(
@@ -110,23 +126,129 @@ def test_compute_majority_baseline_without_values() -> None:
     assert _compute_majority_baseline([SimpleNamespace(theme=None)], ["theme"]) == {}
 
 
-def test_build_report() -> None:
-    report = _build_report(
-        hits={"theme": [(1.0, 1.0, 1.0), (0.0, 1.0, 0.5)]},
-        baseline_hits={"theme": [1.0, 0.0]},
-        observations={"theme": [(0.9, True), (0.4, False)]},
-        sampled=4,
+def _suggestion(
+    field: str, values: list[str], source: SuggestionSource = SuggestionSource.COHORT
+) -> FieldSuggestion:
+    return FieldSuggestion(
+        field=SuggestibleFieldName(field),
+        candidates=[
+            SuggestionCandidate.model_validate(
+                {"value": value, "confidence": 0.9 - index / 10, "support": 1}
+            )
+            for index, value in enumerate(values)
+        ],
+        sampleSize=10,
+        source=source,
     )
 
+
+def test_eval_scores_add() -> None:
+    scores = EvalScores()
+
+    scores.add("theme", "vocabulary", _suggestion("theme", ["a", "b"]), ["b"], "b")
+    scores.add("theme", "vocabulary", None, ["b"], None)
+
+    assert scores.kinds == {"theme": "vocabulary"}
+    assert scores.hits["theme"] == [(0.0, 1.0, 0.5), (0.0, 0.0, 0.0)]
+    assert scores.baseline_hits["theme"] == [1.0, 0.0]
+    assert scores.observations["theme"] == [(0.9, False)]  # only with candidates
+    assert scores.hits_by_source["theme"] == {"cohort": [0.0]}
+
+
+def test_build_report() -> None:
+    scores = EvalScores()
+    scores.add(
+        "unitInCharge", "reference", _suggestion("unitInCharge", ["u"]), ["u"], None
+    )
+    scores.add(
+        "theme",
+        "vocabulary",
+        _suggestion("theme", ["a"], SuggestionSource.CORPUS),
+        ["a"],
+        "a",
+    )
+    scores.add("theme", "vocabulary", _suggestion("theme", ["b", "a"]), ["a"], "b")
+
+    report = _build_report(scores, sampled=4)
+
     assert report["sampled"] == 4
-    field = report["fields"][0]
-    assert field["field"] == "theme"
-    assert field["coverage"] == 0.5
-    assert field["hitAt1"] == 0.5
-    assert field["hitAt3"] == 1.0
-    assert field["mrr"] == 0.75
-    assert field["majorityBaseline"] == 0.5
-    assert field["lift"] == 0.0
+    assert [f["field"] for f in report["fields"]] == ["theme", "unitInCharge"]
+    theme, unit = report["fields"]
+    assert theme["kind"] == "vocabulary"
+    assert theme["coverage"] == 0.5
+    assert theme["hitAt1"] == 0.5
+    assert theme["hitAt3"] == 1.0
+    assert theme["mrr"] == 0.75
+    assert theme["majorityBaseline"] == 0.5
+    assert theme["lift"] == 0.0
+    assert theme["bySource"] == {
+        "cohort": {"predictions": 1, "hitAt1": 0.0},
+        "corpus": {"predictions": 1, "hitAt1": 1.0},
+    }
+    assert unit["kind"] == "reference"
+    assert unit["lift"] == 1.0
+
+
+def test_evaluate_item_leaves_out_one_reference_at_a_time(
+    monkeypatch: MonkeyPatch,
+) -> None:
+    """Each reference is ranked from a draft lacking only that reference."""
+    calls: list[dict[str, Any]] = []
+
+    def fake_suggest(**kwargs: Any) -> SuggestionResponse:  # noqa: ANN401
+        calls.append(kwargs)
+        requested = [str(f.value) for f in kwargs["requested_fields"]]
+        return SuggestionResponse(
+            entityType=MergedType("MergedResource"),
+            cohortSize=1,
+            neighbourhoodSize=0,
+            suggestions=[
+                _suggestion("theme", [PUBLIC_HEALTH]),
+                *(_suggestion(name, [UNIT]) for name in requested),
+            ],
+        )
+
+    monkeypatch.setattr(
+        suggestion_eval, "suggest_field_values_from_graph", fake_suggest
+    )
+    item = SimpleNamespace(
+        identifier="item",
+        title=None,
+        theme=[Theme["PUBLIC_HEALTH"]],
+        unitInCharge=[UNIT],
+        contributingUnit=[OTHER_UNIT],
+        contributor=None,
+        hadPrimarySource="source",
+    )
+    scores = EvalScores()
+
+    _evaluate_item(
+        item,
+        additive_class=AdditiveResource,
+        text_fields=["title"],
+        reference_fields=["unitInCharge", "contributingUnit", "contributor"],
+        vocabulary_fields=["theme"],
+        scored_reference_fields=["unitInCharge", "contributingUnit", "contributor"],
+        majority={},
+        scores=scores,
+    )
+
+    vocabulary_call, unit_call, contributing_call = calls  # no call for `contributor`
+    assert vocabulary_call["requested_fields"] == []
+    assert vocabulary_call["additive"].unitInCharge == [UNIT]
+    assert unit_call["requested_fields"] == [SuggestibleFieldName("unitInCharge")]
+    assert unit_call["additive"].unitInCharge == []
+    assert unit_call["additive"].contributingUnit == [OTHER_UNIT]
+    assert contributing_call["additive"].unitInCharge == [UNIT]
+    assert contributing_call["additive"].contributingUnit == []
+    assert all(call["exclude_identifier"] == "item" for call in calls)
+    assert scores.kinds == {
+        "theme": "vocabulary",
+        "unitInCharge": "reference",
+        "contributingUnit": "reference",
+    }
+    assert scores.hits["unitInCharge"] == [(1.0, 1.0, 1.0)]
+    assert scores.hits["contributingUnit"] == [(0.0, 0.0, 0.0)]
 
 
 def test_echo_report(capsys: CaptureFixture[str]) -> None:
@@ -136,6 +258,7 @@ def test_echo_report(capsys: CaptureFixture[str]) -> None:
             "fields": [
                 {
                     "field": "theme",
+                    "kind": "vocabulary",
                     "coverage": 1.0,
                     "hitAt1": 0.8,
                     "hitAt3": 0.9,
@@ -143,6 +266,7 @@ def test_echo_report(capsys: CaptureFixture[str]) -> None:
                     "majorityBaseline": 0.4,
                     "lift": 0.4,
                     "brier": 0.1,
+                    "bySource": {"cohort": {"predictions": 1, "hitAt1": 0.8}},
                 }
             ],
         }
@@ -152,3 +276,4 @@ def test_echo_report(capsys: CaptureFixture[str]) -> None:
     assert "theme" in captured
     assert "+0.4" in captured
     assert "lift" in captured
+    assert "cohort=0.8/1" in captured
