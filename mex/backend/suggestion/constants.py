@@ -18,6 +18,14 @@ MAX_CANDIDATE_LIMIT: Final = 10
 #: seconds after which the server aborts a suggestion query, so a pathological
 #: cohort cannot hold a pooled connection for the whole session timeout
 SUGGESTION_QUERY_TIMEOUT: Final = 2.0
+#: seconds after which the server aborts the corpus prior. it aggregates the
+#: whole entity type, so the interactive budget above is far too tight for a
+#: large graph. it runs at most once per process at a time and is then cached,
+#: so the longer wait only ever falls on the one request that refreshes it
+CORPUS_PRIOR_QUERY_TIMEOUT: Final = 30.0
+#: seconds to serve the stale or empty prior after a failed refresh, instead of
+#: retrying on every request and spending the timeout each time
+CORPUS_PRIOR_FAILURE_BACKOFF: Final = 60.0
 #: cache key prefix for the corpus wide prior
 CORPUS_PRIOR_CACHE_PREFIX: Final = "suggestion-corpus-prior-v2"
 #: lucene's default `IndexSearcher.maxClauseCount`, which neo4j does not raise

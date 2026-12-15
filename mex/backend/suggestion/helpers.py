@@ -1,3 +1,4 @@
+import math
 import time
 from threading import Lock
 from typing import TYPE_CHECKING, Any
@@ -12,6 +13,8 @@ from mex.backend.settings import BackendSettings
 from mex.backend.suggestion.constants import (
     AGGREGATION_TOP_K,
     CORPUS_PRIOR_CACHE_PREFIX,
+    CORPUS_PRIOR_FAILURE_BACKOFF,
+    CORPUS_PRIOR_QUERY_TIMEOUT,
     NEIGHBOURHOOD_HIT_LIMIT,
     NEIGHBOURHOOD_SIZE,
     SUGGESTION_QUERY_TIMEOUT,
@@ -49,6 +52,9 @@ if TYPE_CHECKING:
 #: guards the corpus prior refresh, so a cold or expired cache sends one corpus
 #: wide aggregation per process to the graph, not one per in-flight request
 _CORPUS_PRIOR_REFRESH = Lock()
+#: monotonic time of the last failed refresh per entity type, so a prior that
+#: keeps failing is retried once per backoff rather than on every request
+_CORPUS_PRIOR_FAILED_AT: dict[str, float] = {}
 
 
 class CachedAggregations(BaseModel):
@@ -163,7 +169,8 @@ def get_corpus_prior(
     Only one request per process refreshes the prior at a time. Concurrent
     requests and failed refreshes get the stale entry, or an empty prior when
     there is none, because the transaction memory pool is shared by every
-    query on the graph and the endpoint is called while a user types.
+    query on the graph and the endpoint is called while a user types. After a
+    failed refresh, the next attempt waits `CORPUS_PRIOR_FAILURE_BACKOFF`.
     """
     settings = BackendSettings.get()
     cache = get_cache_connector()
@@ -190,34 +197,54 @@ def get_corpus_prior(
     corpus = read_cache()
     if is_fresh(corpus):
         return unpack(corpus)
+    failed_at = _CORPUS_PRIOR_FAILED_AT.get(entity_type, -math.inf)
+    if time.monotonic() - failed_at < CORPUS_PRIOR_FAILURE_BACKOFF:
+        return unpack(corpus)
     if not _CORPUS_PRIOR_REFRESH.acquire(blocking=False):
         return unpack(corpus)
     try:
         corpus = read_cache()  # another request may have refreshed it meanwhile
-        if is_fresh(corpus):
-            return unpack(corpus)
-        connector = GraphConnector.get()
-        try:
-            record = connector.aggregate_field_values(
+        if not is_fresh(corpus) and (
+            refreshed := _query_corpus_prior(entity_type, fields)
+        ):
+            corpus = refreshed
+            cache.set_value(key, corpus)
+        return unpack(corpus)
+    finally:
+        _CORPUS_PRIOR_REFRESH.release()
+
+
+def _query_corpus_prior(
+    entity_type: str, fields: Sequence[str]
+) -> CachedAggregations | None:
+    """Aggregate the corpus prior, or note the failure and return None."""
+    try:
+        record = (
+            GraphConnector.get()
+            .aggregate_field_values(
                 entity_type=[entity_type],
                 fields=fields,
                 reference_filters=None,
                 exclude_identifier=None,
                 top_k=AGGREGATION_TOP_K,
-                timeout=SUGGESTION_QUERY_TIMEOUT,
-            ).one()
-        except Neo4jError:
-            logger.warning("suggestion corpus prior query failed", exc_info=True)
-            return unpack(corpus)
-        corpus = CachedAggregations(
-            createdAt=time.time(),
-            cohortSize=int(record["cohortSize"]),
-            aggregations=record["aggregations"],
+                timeout=CORPUS_PRIOR_QUERY_TIMEOUT,
+            )
+            .one()
         )
-        cache.set_value(key, corpus)
-        return unpack(corpus)
-    finally:
-        _CORPUS_PRIOR_REFRESH.release()
+    except Neo4jError:
+        _CORPUS_PRIOR_FAILED_AT[entity_type] = time.monotonic()
+        logger.warning(
+            "suggestion corpus prior query failed, retrying in %ss",
+            CORPUS_PRIOR_FAILURE_BACKOFF,
+            exc_info=True,
+        )
+        return None
+    _CORPUS_PRIOR_FAILED_AT.pop(entity_type, None)
+    return CachedAggregations(
+        createdAt=time.time(),
+        cohortSize=int(record["cohortSize"]),
+        aggregations=record["aggregations"],
+    )
 
 
 def suggest_field_values_from_graph(

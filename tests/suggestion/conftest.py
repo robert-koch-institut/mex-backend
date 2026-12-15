@@ -4,6 +4,7 @@ from typing import TypedDict
 import pytest
 
 from mex.backend.graph.connector import GraphConnector
+from mex.backend.suggestion import helpers
 from mex.common.models import (
     MEX_PRIMARY_SOURCE_STABLE_TARGET_ID,
     AdditiveResource,
@@ -24,6 +25,12 @@ from mex.common.types import (
     TextLanguage,
     Theme,
 )
+
+
+@pytest.fixture(autouse=True)
+def isolate_corpus_prior_backoff() -> None:
+    """Forget failed corpus prior refreshes, so one test cannot back off another."""
+    helpers._CORPUS_PRIOR_FAILED_AT.clear()
 
 
 class SuggestionCorpus(TypedDict):

@@ -8,8 +8,11 @@ from pytest import MonkeyPatch
 from mex.backend.cache import get_cache_connector
 from mex.backend.graph.connector import GraphConnector
 from mex.backend.settings import BackendSettings
+from mex.backend.suggestion import helpers
 from mex.backend.suggestion.constants import (
     CORPUS_PRIOR_CACHE_PREFIX,
+    CORPUS_PRIOR_FAILURE_BACKOFF,
+    CORPUS_PRIOR_QUERY_TIMEOUT,
     MAX_QUERY_TERMS,
 )
 from mex.backend.suggestion.helpers import (
@@ -177,6 +180,69 @@ def test_get_corpus_prior_degrades_on_neo4j_error(monkeypatch: MonkeyPatch) -> N
     assert get_corpus_prior("MergedResource", ["theme"]) == (0, {})
     assert not get_cache_connector().get_value(
         f"{CORPUS_PRIOR_CACHE_PREFIX}:MergedResource"
+    )
+
+
+@pytest.mark.usefixtures("settings")
+def test_get_corpus_prior_backs_off_after_a_failure(monkeypatch: MonkeyPatch) -> None:
+    """A failing prior must not spend its timeout again on every request."""
+    calls = {"n": 0}
+
+    def count_and_explode(*args: object, **kwargs: object) -> None:
+        calls["n"] += 1
+        _explode(*args, **kwargs)
+
+    monkeypatch.setattr(GraphConnector, "aggregate_field_values", count_and_explode)
+    now = {"t": 1000.0}
+    monkeypatch.setattr(time, "monotonic", lambda: now["t"])
+
+    get_corpus_prior("MergedResource", ["theme"])
+    get_corpus_prior("MergedResource", ["theme"])
+    assert calls["n"] == 1  # backing off
+
+    now["t"] += CORPUS_PRIOR_FAILURE_BACKOFF
+    get_corpus_prior("MergedResource", ["theme"])
+    assert calls["n"] == 2  # retried once the backoff ran out
+
+
+@pytest.mark.usefixtures("settings")
+def test_get_corpus_prior_backoff_is_per_entity_type(
+    mocked_graph: MockedGraph, monkeypatch: MonkeyPatch
+) -> None:
+    monkeypatch.setitem(
+        helpers._CORPUS_PRIOR_FAILED_AT, "MergedActivity", time.monotonic()
+    )
+    mocked_graph.return_value = EMPTY_AGGREGATION
+
+    get_corpus_prior("MergedResource", ["theme"])
+
+    assert len(mocked_graph.call_args_list) == 1
+
+
+@pytest.mark.usefixtures("settings")
+def test_get_corpus_prior_clears_the_backoff_on_success(
+    mocked_graph: MockedGraph, monkeypatch: MonkeyPatch
+) -> None:
+    monkeypatch.setitem(
+        helpers._CORPUS_PRIOR_FAILED_AT,
+        "MergedResource",
+        time.monotonic() - CORPUS_PRIOR_FAILURE_BACKOFF,
+    )
+    mocked_graph.return_value = EMPTY_AGGREGATION
+
+    get_corpus_prior("MergedResource", ["theme"])
+
+    assert "MergedResource" not in helpers._CORPUS_PRIOR_FAILED_AT
+
+
+@pytest.mark.usefixtures("settings")
+def test_get_corpus_prior_uses_its_own_timeout(mocked_graph: MockedGraph) -> None:
+    mocked_graph.return_value = EMPTY_AGGREGATION
+
+    get_corpus_prior("MergedResource", ["theme"])
+
+    assert (
+        mocked_graph.call_args_list[0].kwargs["timeout"] == CORPUS_PRIOR_QUERY_TIMEOUT
     )
 
 

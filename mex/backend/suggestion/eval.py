@@ -155,7 +155,7 @@ class EvalScores:
 
 @click.command()
 @click.option("--entity-type", default="MergedResource", type=str)
-@click.option("--sample", default=200, type=int)
+@click.option("--sample", default=100, type=int)
 @click.option("--seed", default=1, type=int)
 @click.option("--blend-weight", default=None, type=float)
 @click.option("--json-out", "json_out", default=None, type=str)
