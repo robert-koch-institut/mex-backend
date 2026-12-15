@@ -39,7 +39,7 @@ jobs:
           fetch-depth: 1
 
       - name: Start containers
-        run: docker compose up --wait neo4j valkey slapd
+        run: docker compose up --wait neo4j valkey slapd dex
 
       - name: Cache requirements
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -72,7 +72,7 @@ jobs:
           make install
 
       - name: Wait for container readiness
-        run: docker compose up --wait --wait-timeout 500 neo4j valkey slapd
+        run: docker compose up --wait --wait-timeout 500 neo4j valkey slapd dex
 
       - name: Run test suite
         env:
@@ -83,7 +83,7 @@ jobs:
         run: make test
 
       - name: Show container logs
-        if: failure()
+        if: failure() || cancelled()
         run: docker compose logs --no-color --timestamps
 
       - name: Cleanup containers

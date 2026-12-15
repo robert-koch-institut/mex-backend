@@ -73,7 +73,7 @@ def search_extracted_items(  # noqa: PLR0913, PLR0917
     "/extracted-item/_search", tags=["editor"], dependencies=[Depends(has_read_access)]
 )
 def search_extracted_items_advanced(
-    q: Annotated[str, Body(max_length=100)] = "",
+    q: Annotated[str | None, Body(max_length=100)] = None,
     entityType: Annotated[
         Sequence[ExtractedType], Body(max_length=len(ExtractedType))
     ] = [],

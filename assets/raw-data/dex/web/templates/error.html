@@ -1,0 +1,13 @@
+{{- /* Replaces dex's error.html (Apache-2.0, https://github.com/dexidp/dex), modified for the MEx login theme. */ -}}
+{{ template "header.html" . }}
+
+<div class="theme-panel">
+  <h2 class="theme-heading">
+    <span data-lang="de">Fehler</span>
+    <span data-lang="en">Error</span>
+  </h2>
+  <p><strong>{{ .ErrType }}</strong></p>
+  <p>{{ .ErrMsg }}</p>
+</div>
+
+{{ template "footer.html" . }}

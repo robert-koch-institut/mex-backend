@@ -36,9 +36,11 @@ def get_merged_person_from_login(
     connector = GraphConnector.get()
     deque(connector.ingest_items([person]))
 
+    # look the person up by identifier, because the full text search index is
+    # eventually consistent and might not contain the just ingested person yet
     result = search_merged_items_in_graph(
-        query_string=username,
-        identifier=None,
+        query_string=None,
+        identifier=person.stableTargetId,
         entity_type=["MergedPerson"],
         reference_filters=None,
         skip=0,

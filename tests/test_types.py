@@ -16,11 +16,12 @@ from mex.common.models import MERGED_MODEL_CLASSES_BY_NAME
 
 
 def test_api_key_database() -> None:
-    data_dict = {"read": ["foo"], "write": ["bar", "batz"]}
+    data_dict = {"read": ["foo"], "write": ["bar", "batz"], "admin": ["boss"]}
     db = APIKeyDatabase(**data_dict)
 
     assert db.read == [APIKey("foo")]
     assert db.write == [APIKey("bar"), APIKey("batz")]
+    assert db.admin == [APIKey("boss")]
 
 
 def test_api_key_repr() -> None:

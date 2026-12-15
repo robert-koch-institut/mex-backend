@@ -16,10 +16,26 @@ X_API_KEY: Final = APIKeyHeader(name="X-API-Key")
 HTTP_BASIC_AUTH: Final = HTTPBasic()
 
 
+def has_admin_access(
+    api_key: Annotated[str, Depends(X_API_KEY)],
+) -> None:
+    """Verify if provided api key has admin access.
+
+    Raises:
+        HTTPException if APIKey has no admin access.
+
+    Args:
+        api_key: the API key
+    """
+    db = BackendSettings.get().backend_api_key_database
+    if APIKey(api_key) not in db.admin:
+        raise HTTPException(status_code=403, detail="Unauthorized API Key.")
+
+
 def has_write_access(
     api_key: Annotated[str, Depends(X_API_KEY)],
 ) -> None:
-    """Verify if provided api key has write access.
+    """Verify if provided api key has write access or admin access.
 
     Raises:
         HTTPException if APIKey has no write access.
@@ -27,14 +43,15 @@ def has_write_access(
     Args:
         api_key: the API key
     """
-    if APIKey(api_key) not in BackendSettings.get().backend_api_key_database.write:
+    db = BackendSettings.get().backend_api_key_database
+    if APIKey(api_key) not in [*db.write, *db.admin]:
         raise HTTPException(status_code=403, detail="Unauthorized API Key.")
 
 
 def has_read_access(
     api_key: Annotated[str, Depends(X_API_KEY)],
 ) -> None:
-    """Verify if api key has read access or write access.
+    """Verify if api key has read access, write access or admin access.
 
     Raises:
         HTTPException if APIKey has no read access.
@@ -43,9 +60,7 @@ def has_read_access(
         api_key: the API key
     """
     db = BackendSettings.get().backend_api_key_database
-    can_read = APIKey(api_key) in db.read
-    can_write = APIKey(api_key) in db.write
-    if not (can_read or can_write):
+    if APIKey(api_key) not in [*db.read, *db.write, *db.admin]:
         raise HTTPException(status_code=403, detail="Unauthorized API Key.")
 
 

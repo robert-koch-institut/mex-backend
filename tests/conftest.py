@@ -66,6 +66,7 @@ def settings(
             {
                 "read": ["read_key"],
                 "write": ["write_key"],
+                "admin": ["admin_key"],
             }
         ),
     )
@@ -118,6 +119,13 @@ def client() -> TestClient:
 def client_with_api_key_write_permission(client: TestClient) -> TestClient:
     """Return a fastAPI test client with write permission initialized with our app."""
     client.headers.update({"X-API-Key": "write_key"})
+    return client
+
+
+@pytest.fixture
+def client_with_api_key_admin_permission(client: TestClient) -> TestClient:
+    """Return a fastAPI test client with admin permission initialized with our app."""
+    client.headers.update({"X-API-Key": "admin_key"})
     return client
 
 
@@ -286,14 +294,12 @@ def isolate_graph_database(
 @pytest.fixture(autouse=True)
 def isolate_cache_connector(
     is_integration_test: bool,  # noqa: FBT001
-    settings: BackendSettings,
-    monkeypatch: MonkeyPatch,
 ) -> None:
     """Automatically flush the identity cache for integration testing."""
     if is_integration_test:
-        monkeypatch.setattr(settings, "debug", True)
         connector = get_cache_connector()
-        connector.flush()
+        # skip the flush safety net: tests reset the cache unconditionally
+        connector._flush()
 
 
 def get_graph() -> list[dict[str, Any]]:
@@ -458,11 +464,25 @@ def dummy_data(
     )
 
 
+def await_search_index_refresh() -> None:
+    """Wait until the full text search index has caught up with all ingested items.
+
+    The search index is eventually consistent (see `GraphConnector._seed_indices`),
+    so tests that search right after ingesting would otherwise race the index refresh
+    and intermittently find nothing.
+    """
+    connector = GraphConnector.get()
+    connector.driver.execute_query(
+        "CALL db.index.fulltext.awaitEventuallyConsistentIndexRefresh();"
+    )
+
+
 @pytest.fixture
 def loaded_dummy_data(dummy_data: DummyData) -> DummyData:
     """Ingest dummy data into the graph."""
     connector = GraphConnector.get()
     deque(connector.ingest_items(dummy_data.values()))  # type: ignore[arg-type]
+    await_search_index_refresh()
     return dummy_data
 
 
@@ -489,4 +509,5 @@ def loaded_artificial_data(
     """Ingest artificial data into the graph."""
     connector = GraphConnector.get()
     deque(connector.ingest_items(artificial_data))
+    await_search_index_refresh()
     return artificial_data

@@ -71,7 +71,7 @@ def search_publishable_merged_items(  # noqa: PLR0913, PLR0917
 )
 def search_publishable_merged_items_advanced(  # noqa: PLR0913, PLR0917
     publishingTarget: Annotated[PublishingTarget, Body()],
-    q: Annotated[str, Body(max_length=100)] = "",
+    q: Annotated[str | None, Body(max_length=100)] = None,
     identifier: Annotated[Identifier | None, Body()] = None,
     entityType: Annotated[Sequence[MergedType], Body(max_length=len(MergedType))] = [],
     referenceFilters: Annotated[Sequence[ReferenceFilter], Body(max_length=100)]
