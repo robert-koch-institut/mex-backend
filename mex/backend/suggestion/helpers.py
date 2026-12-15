@@ -1,4 +1,5 @@
 import time
+from threading import Lock
 from typing import TYPE_CHECKING, Any
 
 from neo4j.exceptions import Neo4jError
@@ -43,6 +44,10 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from mex.common.models import AnyAdditiveModel
+
+#: guards the corpus prior refresh, so a cold or expired cache sends one corpus
+#: wide aggregation per process to the graph, not one per in-flight request
+_CORPUS_PRIOR_REFRESH = Lock()
 
 
 class CachedAggregations(BaseModel):
@@ -148,34 +153,65 @@ def get_corpus_prior(
     changes on ingest, so it is cached. It is always computed over the full
     field list for the entity type regardless of what this request asked for,
     so that every request shares one cache entry.
+
+    Only one request per process refreshes the prior at a time. Concurrent
+    requests and failed refreshes get the stale entry, or an empty prior when
+    there is none, because the transaction memory pool is shared by every
+    query on the graph and the endpoint is called while a user types.
     """
     settings = BackendSettings.get()
     cache = get_cache_connector()
     key = f"{CORPUS_PRIOR_CACHE_PREFIX}:{entity_type}"
-    if cached := cache.get_value(key):
-        corpus = CachedAggregations.model_validate(cached)
-        age = time.time() - corpus.createdAt
-        if age < settings.suggestion_corpus_prior_ttl:
-            return corpus.cohortSize, transform_aggregations(corpus.aggregations)
 
-    connector = GraphConnector.get()
-    record = connector.aggregate_field_values(
-        entity_type=[entity_type],
-        fields=fields,
-        reference_filters=None,
-        exclude_identifier=None,
-        top_k=AGGREGATION_TOP_K,
-        timeout=SUGGESTION_QUERY_TIMEOUT,
-    ).one()
-    cache.set_value(
-        key,
-        CachedAggregations(
+    def read_cache() -> CachedAggregations | None:
+        if cached := cache.get_value(key):
+            return CachedAggregations.model_validate(cached)
+        return None
+
+    def is_fresh(corpus: CachedAggregations | None) -> bool:
+        return bool(
+            corpus
+            and time.time() - corpus.createdAt < settings.suggestion_corpus_prior_ttl
+        )
+
+    def unpack(
+        corpus: CachedAggregations | None,
+    ) -> tuple[int, dict[str, FieldAggregation]]:
+        if corpus is None:
+            return 0, {}
+        return corpus.cohortSize, transform_aggregations(corpus.aggregations)
+
+    corpus = read_cache()
+    if is_fresh(corpus):
+        return unpack(corpus)
+    if not _CORPUS_PRIOR_REFRESH.acquire(blocking=False):
+        return unpack(corpus)
+    try:
+        corpus = read_cache()  # another request may have refreshed it meanwhile
+        if is_fresh(corpus):
+            return unpack(corpus)
+        connector = GraphConnector.get()
+        try:
+            record = connector.aggregate_field_values(
+                entity_type=[entity_type],
+                fields=fields,
+                reference_filters=None,
+                exclude_identifier=None,
+                top_k=AGGREGATION_TOP_K,
+                timeout=SUGGESTION_QUERY_TIMEOUT,
+            ).one()
+        except Neo4jError:
+            logger.warning("suggestion corpus prior query failed", exc_info=True)
+            return unpack(corpus)
+        corpus = CachedAggregations(
             createdAt=time.time(),
             cohortSize=int(record["cohortSize"]),
             aggregations=record["aggregations"],
-        ),
-    )
-    return int(record["cohortSize"]), transform_aggregations(record["aggregations"])
+        )
+        cache.set_value(key, corpus)
+        return unpack(corpus)
+    finally:
+        _CORPUS_PRIOR_REFRESH.release()
 
 
 def suggest_field_values_from_graph(

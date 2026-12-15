@@ -3,6 +3,12 @@
 Counts DISTINCT merged items, never raw components, so an item whose extracted
 and additive components both carry the same value contributes one observation.
 
+Effective values are resolved one item at a time in a subquery, so the per item
+grouping never spans the whole cohort and only (field, value) counts accumulate.
+A null sentinel is unwound alongside each item's values and counts the items
+with any value per field, so no per field list of all items is ever collected.
+This keeps the corpus wide variant within the transaction memory pool.
+
 Globals:
     any_merged_label: pipe delimited sequence of all merged class labels
 
@@ -48,13 +54,19 @@ CALL () {
 }
 CALL () {
     <<self.match_clause()>>
-    <<collect_effective_values()|indent(4)>>
-    WITH field, count(merged_node) AS field_support, collect(values_on_item) AS value_lists
-    UNWIND value_lists AS values_on_item
-    UNWIND values_on_item AS value
-    WITH field, field_support, value, count(*) AS support
+    CALL (merged_node) {
+        <<collect_effective_values()|indent(8)>>
+        RETURN field, values_on_item
+    }
+    UNWIND [null] + values_on_item AS value
+    WITH field, value, count(*) AS support
     ORDER BY field ASC, support DESC, value ASC
-    WITH field, field_support, collect({value: value, support: support})[0..$top_k] AS candidates
+    WITH
+        field,
+        sum(CASE WHEN value IS NULL THEN support ELSE 0 END) AS field_support,
+        collect(
+            CASE WHEN value IS NOT NULL THEN {value: value, support: support} END
+        )[0..$top_k] AS candidates
     RETURN collect({
         field: field, fieldSupport: field_support, candidates: candidates
     }) AS aggregations

@@ -10,6 +10,7 @@ from mex.backend.graph.connector import GraphConnector
 from mex.backend.settings import BackendSettings
 from mex.backend.suggestion.constants import CORPUS_PRIOR_CACHE_PREFIX
 from mex.backend.suggestion.helpers import (
+    _CORPUS_PRIOR_REFRESH,
     CachedAggregations,
     derive_field_names,
     derive_query_string,
@@ -143,6 +144,90 @@ def test_get_corpus_prior_refetches_a_stale_entry(mocked_graph: MockedGraph) -> 
     assert len(mocked_graph.call_args_list) == 1
 
 
+def _explode(*_args: object, **_kwargs: object) -> None:
+    message = "MemoryPoolOutOfMemoryError"
+    raise Neo4jError(message)
+
+
+@pytest.mark.usefixtures("settings")
+def test_get_corpus_prior_degrades_on_neo4j_error(monkeypatch: MonkeyPatch) -> None:
+    monkeypatch.setattr(GraphConnector, "aggregate_field_values", _explode)
+
+    assert get_corpus_prior("MergedResource", ["theme"]) == (0, {})
+    assert not get_cache_connector().get_value(
+        f"{CORPUS_PRIOR_CACHE_PREFIX}:MergedResource"
+    )
+
+
+@pytest.mark.usefixtures("settings")
+def test_get_corpus_prior_serves_stale_on_error(monkeypatch: MonkeyPatch) -> None:
+    get_cache_connector().set_value(
+        f"{CORPUS_PRIOR_CACHE_PREFIX}:MergedResource",
+        CachedAggregations(
+            createdAt=time.time() - 10_000, cohortSize=7, aggregations=[]
+        ),
+    )
+    monkeypatch.setattr(GraphConnector, "aggregate_field_values", _explode)
+
+    cohort_size, _ = get_corpus_prior("MergedResource", ["theme"])
+
+    assert cohort_size == 7
+    assert not _CORPUS_PRIOR_REFRESH.locked()
+
+
+@pytest.mark.usefixtures("settings")
+def test_get_corpus_prior_serves_stale_while_refreshing(
+    mocked_graph: MockedGraph,
+) -> None:
+    """Concurrent misses must not each run the corpus wide aggregation."""
+    get_cache_connector().set_value(
+        f"{CORPUS_PRIOR_CACHE_PREFIX}:MergedResource",
+        CachedAggregations(
+            createdAt=time.time() - 10_000, cohortSize=7, aggregations=[]
+        ),
+    )
+
+    with _CORPUS_PRIOR_REFRESH:  # another request is refreshing
+        cohort_size, _ = get_corpus_prior("MergedResource", ["theme"])
+
+    assert cohort_size == 7
+    assert mocked_graph.call_args_list == []
+
+
+@pytest.mark.usefixtures("settings")
+def test_get_corpus_prior_is_empty_while_refreshing_a_cold_cache(
+    mocked_graph: MockedGraph,
+) -> None:
+    with _CORPUS_PRIOR_REFRESH:
+        assert get_corpus_prior("MergedResource", ["theme"]) == (0, {})
+
+    assert mocked_graph.call_args_list == []
+
+
+@pytest.mark.usefixtures("settings")
+def test_suggest_degrades_when_the_prior_fails(
+    mocked_graph: MockedGraph, monkeypatch: MonkeyPatch
+) -> None:
+    mocked_graph.return_value = EMPTY_AGGREGATION
+    original = GraphConnector.aggregate_field_values
+    calls = {"n": 0}
+
+    def explode_on_prior(self: GraphConnector, **kwargs: object) -> object:
+        calls["n"] += 1
+        if calls["n"] == 1:  # the first call is the corpus prior
+            _explode()
+        return original(self, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(GraphConnector, "aggregate_field_values", explode_on_prior)
+
+    response = suggest_field_values_from_graph(
+        AdditiveResource(unitInCharge=["bFQoRhcVH5DHUq"]), [], None, 3, 0.0
+    )
+
+    assert calls["n"] == 2  # the cohort still ran
+    assert response.cohortSize == 0
+
+
 @pytest.mark.usefixtures("settings")
 def test_suggest_returns_early_without_suggestible_fields(
     mocked_graph: MockedGraph,
@@ -272,3 +357,40 @@ def test_suggest_respects_the_configured_ttl(
 
     assert cohort_size == 7
     assert mocked_graph.call_args_list == []
+
+
+@pytest.mark.integration
+@pytest.mark.usefixtures("loaded_suggestion_corpus")
+def test_aggregate_field_values_counts_the_corpus_exactly() -> None:
+    """Pin the streamed aggregation against the planted distribution.
+
+    33 resources form the cohort, but the two whose only theme is subtracted
+    carry no effective value, so the field support is 31, not 33.
+    """
+    record = (
+        GraphConnector.get()
+        .aggregate_field_values(
+            entity_type=["MergedResource"],
+            fields=["theme"],
+            reference_filters=None,
+            exclude_identifier=None,
+            top_k=2,
+            timeout=None,
+        )
+        .one()
+    )
+
+    assert record["cohortSize"] == 33
+    assert record["aggregations"] == [
+        {
+            "field": "theme",
+            "fieldSupport": 31,
+            "candidates": [
+                {"value": str(Theme["PUBLIC_HEALTH"].value), "support": 14},
+                {
+                    "value": str(Theme["BIOINFORMATICS_AND_SYSTEMS_BIOLOGY"].value),
+                    "support": 13,
+                },
+            ],
+        }
+    ]
