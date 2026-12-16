@@ -30,6 +30,9 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - superseded merged items can no longer be referenced: `POST /ingest`, `POST /rule-set`
   and `PUT /rule-set` reject items that point at them with a 400 error
 - `supersededBy` can only be set by `POST /merge`, every other endpoint rejects it
+- `POST /merge` rejects goners referenced by more than
+  `MEX_BACKEND_MERGE_MAX_REFERENCING_ITEMS` (default 1000) merged items, and responds
+  with 400 or 429 instead of 500 when the database fails during a merge
 
 ### Deprecated
 

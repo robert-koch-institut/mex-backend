@@ -7,7 +7,13 @@ from unittest.mock import MagicMock, Mock, call
 
 import pytest
 from neo4j import WRITE_ACCESS
-from neo4j.exceptions import AuthError, ServiceUnavailable
+from neo4j.exceptions import (
+    AuthError,
+    ClientError,
+    Neo4jError,
+    ServiceUnavailable,
+    TransientError,
+)
 from pytest import FixtureRequest, MonkeyPatch
 from valkey.exceptions import ValkeyError
 
@@ -3025,6 +3031,82 @@ def test_graph_merge_items_survives_failing_identity_cache_reset(
     assert rule_set.additive.supersededBy == keeper_id
 
 
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("max_referencing_items", "expected_failed"),
+    [
+        pytest.param(
+            1,
+            "Merging precondition check failed. "
+            "Violated: goner_referencing_items_within_limit",
+            id="too many referencing items",
+        ),
+        pytest.param(2, None, id="referencing items within limit"),
+    ],
+)
+def test_graph_merge_items_limits_referencing_items(
+    loaded_dummy_data: DummyData,
+    monkeypatch: MonkeyPatch,
+    settings: BackendSettings,
+    max_referencing_items: int,
+    expected_failed: str | None,
+) -> None:
+    # organization_1 is referenced by unit_1 and unit_2
+    monkeypatch.setattr(settings, "merge_max_referencing_items", max_referencing_items)
+    graph = GraphConnector.get()
+    goner_id = loaded_dummy_data["organization_1"].stableTargetId
+    keeper_id = loaded_dummy_data["organization_2"].stableTargetId
+    goner = create_merged_item(
+        goner_id, [loaded_dummy_data["organization_1"]], None, Validation.STRICT
+    )
+    keeper = create_merged_item(
+        keeper_id, [loaded_dummy_data["organization_2"]], None, Validation.STRICT
+    )
+
+    if expected_failed is None:
+        graph.merge_items(goner, keeper)
+        rule_set = transform_raw_rule_set_to_rule_set_response(
+            graph.fetch_rule_set_response(str(goner_id)).one()
+        )
+        assert rule_set.additive.supersededBy == keeper_id
+        return
+
+    with pytest.raises(MergingError, match=re.escape(expected_failed)):
+        graph.merge_items(goner, keeper)
+    # nothing was merged
+    assert graph.fetch_rule_set_response(str(goner_id)).one_or_none() is None
+
+
+@pytest.mark.usefixtures("mocked_graph")
+@pytest.mark.parametrize(
+    ("error", "retryable"),
+    [
+        pytest.param(TransientError("deadlock"), True, id="transient"),
+        pytest.param(ClientError("timeout"), False, id="client"),
+    ],
+)
+def test_mocked_graph_merge_items_maps_neo4j_errors(
+    monkeypatch: MonkeyPatch,
+    error: Neo4jError,
+    retryable: bool,  # noqa: FBT001
+) -> None:
+    monkeypatch.setattr(GraphConnector, "_merge_items_tx", Mock(side_effect=error))
+    graph = GraphConnector.get()
+    goner = Mock(identifier="goneritem00000")
+    keeper = Mock(identifier="keeperitem0000")
+
+    with pytest.raises(
+        MergingError,
+        match=re.escape(
+            f"{type(error).__name__} caused by merging goneritem00000 into "
+            "keeperitem0000"
+        ),
+    ) as raised:
+        graph.merge_items(goner, keeper)
+
+    assert raised.value.is_retryable() is retryable
+
+
 @pytest.mark.parametrize(
     ("goner_ref", "keeper_ref", "expected_failed"),
     [
@@ -3033,7 +3115,8 @@ def test_graph_merge_items_survives_failing_identity_cache_reset(
             "unit_1",
             "Merging precondition check failed. "
             "Violated: goner_exists. "
-            "Unverifiable: goner_not_superseded, not_self_merge, same_merged_type",
+            "Unverifiable: goner_not_superseded, goner_referencing_items_within_limit, "
+            "not_self_merge, same_merged_type",
             id="goner item does not exist",
         ),
         pytest.param(
@@ -3050,8 +3133,9 @@ def test_graph_merge_items_survives_failing_identity_cache_reset(
             "fakeKeeper",
             "Merging precondition check failed. "
             "Violated: goner_exists, keeper_exists. "
-            "Unverifiable: goner_not_superseded, keeper_not_superseded, "
-            "merging_of_type_is_allowed, not_self_merge, same_merged_type",
+            "Unverifiable: goner_not_superseded, goner_referencing_items_within_limit, "
+            "keeper_not_superseded, merging_of_type_is_allowed, not_self_merge, "
+            "same_merged_type",
             id="nothing exists",
         ),
         pytest.param(

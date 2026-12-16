@@ -5,6 +5,7 @@ from fastapi import APIRouter, Body, Depends, Path, Query
 from fastapi.exceptions import HTTPException
 from starlette import status
 
+from mex.backend.exceptions import BackendError
 from mex.backend.graph.connector import GraphConnector
 from mex.backend.graph.exceptions import DeletionFailedError, NoResultFoundError
 from mex.backend.helpers import build_reference_filters
@@ -154,6 +155,10 @@ def merge_items(
         merge_items_in_graph(gonerIdentifier, keeperIdentifier)
     except MExError as error:
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
+            status_code=(
+                status.HTTP_429_TOO_MANY_REQUESTS
+                if isinstance(error, BackendError) and error.is_retryable()
+                else status.HTTP_400_BAD_REQUEST
+            ),
             detail=list(error.args),
         ) from None

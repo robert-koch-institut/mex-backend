@@ -4,6 +4,8 @@ from unittest.mock import Mock
 import pytest
 from starlette import status
 
+from mex.backend.graph.exceptions import MergingError
+from mex.backend.merged import main as merged_main
 from mex.backend.merged.helpers import merge_items_in_graph
 from mex.backend.rules.helpers import get_rule_set_from_graph, update_and_get_rule_set
 from mex.common.merged.main import create_merged_item
@@ -1304,3 +1306,32 @@ def test_delete_merged_item_of_superseded_item(
     tombstone = get_rule_set_from_graph(goner_id)
     assert tombstone
     assert tombstone.additive.supersededBy == keeper_id
+
+
+@pytest.mark.parametrize(
+    ("retryable", "expected_status"),
+    [
+        pytest.param(True, status.HTTP_429_TOO_MANY_REQUESTS, id="retryable"),
+        pytest.param(False, status.HTTP_400_BAD_REQUEST, id="not retryable"),
+    ],
+)
+def test_merge_items_maps_merging_errors(
+    client_with_api_key_write_permission: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    retryable: bool,  # noqa: FBT001
+    expected_status: int,
+) -> None:
+    monkeypatch.setattr(
+        merged_main,
+        "merge_items_in_graph",
+        Mock(side_effect=MergingError("merge failed", retryable=retryable)),
+    )
+    response = client_with_api_key_write_permission.post(
+        "/v0/merge/",
+        json={
+            "gonerIdentifier": str(Identifier.generate(1)),
+            "keeperIdentifier": str(Identifier.generate(2)),
+        },
+    )
+    assert response.status_code == expected_status, response.text
+    assert response.json() == {"detail": ["merge failed"]}

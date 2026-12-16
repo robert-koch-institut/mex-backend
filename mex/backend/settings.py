@@ -98,6 +98,16 @@ class BackendSettings(BaseSettings):
         description="Block merging of merged items with these entity types.",
         validation_alias="MEX_BACKEND_NON_MERGEABLE_TYPES",
     )
+    merge_max_referencing_items: int = Field(
+        1000,
+        gt=0,
+        description=(
+            "Block merging of merged items that are referenced by more merged items, "
+            "because all of them are rewritten within one transaction, which has to "
+            "finish within `graph_tx_timeout`."
+        ),
+        validation_alias="MEX_BACKEND_MERGE_MAX_REFERENCING_ITEMS",
+    )
     backend_api_key_database: APIKeyDatabase = Field(
         APIKeyDatabase(),
         description="Database of API keys.",

@@ -748,7 +748,15 @@ WITH
    END AS goner_not_superseded,
    CASE WHEN keeper IS NOT NULL THEN
       NOT EXISTS { (keeper)<-[:stableTargetId]-(:AdditivePerson|AdditiveVariable|AdditiveDistribution)-[:supersededBy]->() }
-   END AS keeper_not_superseded
+   END AS keeper_not_superseded,
+   CASE WHEN goner IS NOT NULL THEN
+      COUNT {
+         MATCH (component:ExtractedPerson|ExtractedVariable|ExtractedDistribution|AdditivePerson|AdditiveVariable|AdditiveDistribution)-[edge]->(goner)
+         WHERE type(edge) <> "stableTargetId"
+         MATCH (component)-[:stableTargetId]->(referencing:MergedPerson|MergedVariable|MergedDistribution)
+         RETURN DISTINCT referencing
+      } <= $max_referencing_items
+   END AS goner_referencing_items_within_limit
 RETURN *;"""
     )
 

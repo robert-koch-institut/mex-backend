@@ -840,6 +840,7 @@ class GraphConnector(BaseConnector):
                 goner_identifier=str(goner.identifier),
                 keeper_identifier=str(keeper.identifier),
                 non_mergeable_types=[t.value for t in settings.non_mergeable_types],
+                max_referencing_items=settings.merge_max_referencing_items,
             )
         )
         self._raise_on_unmet_conditions("precondition", preconditions.one())
@@ -1157,11 +1158,18 @@ class GraphConnector(BaseConnector):
         ):
             try:
                 moved_identities = self._merge_items_tx(tx, goner, keeper)
-            except:
-                tx.rollback()
-                raise
-            else:
                 tx.commit()
+            except Neo4jError as error:
+                # e.g. timeouts or deadlocks with concurrent ingestion
+                msg = (
+                    f"{type(error).__name__} caused by merging "
+                    f"{goner.identifier} into {keeper.identifier}: {error.message}"
+                )
+                raise MergingError(msg, retryable=error.is_retryable()) from None
+            except:
+                if not tx.closed():
+                    tx.rollback()
+                raise
         try:
             reset_identity_cache(moved_identities)
         except ValkeyError:
