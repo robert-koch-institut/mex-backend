@@ -1,5 +1,6 @@
 from mex.backend.cache import get_cache_connector
 from mex.backend.identity.helpers import (
+    forget_cached_identity,
     get_identity_cache_key,
     reset_identity_cache,
 )
@@ -51,4 +52,25 @@ def test_reset_identity_cache_without_moved_items() -> None:
 
     reset_identity_cache([])
 
+    assert cache.get_value(kept_key) is not None
+
+
+def test_forget_cached_identity() -> None:
+    cache = get_cache_connector()
+    forgotten = _identity("forgotten-item")
+    kept = _identity("untouched-item")
+    forgotten_key = get_identity_cache_key(
+        forgotten.hadPrimarySource, forgotten.identifierInPrimarySource
+    )
+    kept_key = get_identity_cache_key(
+        kept.hadPrimarySource, kept.identifierInPrimarySource
+    )
+    cache.set_value(forgotten_key, forgotten)
+    cache.set_value(kept_key, kept)
+
+    forget_cached_identity(
+        forgotten.hadPrimarySource, forgotten.identifierInPrimarySource
+    )
+
+    assert cache.get_value(forgotten_key) is None
     assert cache.get_value(kept_key) is not None

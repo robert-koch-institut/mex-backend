@@ -9,6 +9,7 @@ import pytest
 from neo4j import WRITE_ACCESS
 from neo4j.exceptions import AuthError, ServiceUnavailable
 from pytest import FixtureRequest, MonkeyPatch
+from valkey.exceptions import ValkeyError
 
 from mex.backend.cache import get_cache_connector
 from mex.backend.graph import connector as connector_module
@@ -2255,6 +2256,44 @@ def test_mocked_graph_ingest_rejects_superseded_target(
 
 
 @pytest.mark.usefixtures("mocked_query_class")
+def test_mocked_graph_ingest_forgets_stale_identity_of_superseded_target(
+    mocked_graph: MockedGraph,
+) -> None:
+    unit = ExtractedOrganizationalUnit(
+        identifierInPrimarySource="unit",
+        hadPrimarySource=MergedPrimarySourceIdentifier("primarysource0"),
+        name=[Text(value="Unit")],
+    )
+    stale_target_id = str(unit.stableTargetId)
+    cache = get_cache_connector()
+    cache_key = get_identity_cache_key("primarysource0", "unit")
+    cache.set_value(cache_key, unit)
+    mocked_graph.side_effect = [
+        [
+            {
+                "superseded": [
+                    {"identifier": stale_target_id, "supersededBy": "keeperitem0000"}
+                ]
+            }
+        ],
+    ]
+    graph = GraphConnector.get()
+
+    with pytest.raises(
+        SupersededItemError,
+        match=re.escape(
+            f"ExtractedOrganizationalUnit(stableTargetId='{stale_target_id}', ...) "
+            "has a stale identity, because it was merged into keeperitem0000, the "
+            "identity was reset, so assigning it again resolves to that item"
+        ),
+    ):
+        deque(graph.ingest_items([unit]))
+
+    # the stale entry was deleted, so the next lookup goes to the identity source
+    assert cache.get_value(cache_key) is None
+
+
+@pytest.mark.usefixtures("mocked_query_class")
 def test_mocked_graph_ingest_rejects_superseded_references(
     mocked_graph: MockedGraph,
 ) -> None:
@@ -2919,6 +2958,71 @@ def test_graph_merge_items_resets_identity_cache(
         ).stableTargetId
         == keeper_extracted.stableTargetId
     )
+
+
+@pytest.mark.integration
+def test_graph_ingest_heals_stale_identity_after_merge(
+    loaded_dummy_data: DummyData,
+) -> None:
+    graph = GraphConnector.get()
+    cache = get_cache_connector()
+    goner_extracted = loaded_dummy_data["organization_1"]
+    keeper_extracted = loaded_dummy_data["organization_2"]
+    stale_identity = GraphIdentityProvider.get().assign(
+        goner_extracted.hadPrimarySource,
+        goner_extracted.identifierInPrimarySource,
+    )
+    goner_id = goner_extracted.stableTargetId
+    keeper_id = keeper_extracted.stableTargetId
+    goner = create_merged_item(goner_id, [goner_extracted], None, Validation.STRICT)
+    keeper = create_merged_item(keeper_id, [keeper_extracted], None, Validation.STRICT)
+    graph.merge_items(goner, keeper)
+
+    # simulate a lookup that re-cached the goner after the merge reset the cache
+    cache_key = get_identity_cache_key(
+        goner_extracted.hadPrimarySource,
+        goner_extracted.identifierInPrimarySource,
+    )
+    cache.set_value(cache_key, stale_identity)
+    assert goner_extracted.stableTargetId == goner_id
+
+    # the first attempt is rejected and deletes the stale entry
+    with pytest.raises(SupersededItemError, match="has a stale identity"):
+        deque(graph.ingest_items([goner_extracted]))
+    assert cache.get_value(cache_key) is None
+
+    # `stableTargetId` is computed on every access, so assigning it again lands on the keeper
+    assert goner_extracted.stableTargetId == keeper_id
+    deque(graph.ingest_items([goner_extracted]))
+
+
+@pytest.mark.integration
+def test_graph_merge_items_survives_failing_identity_cache_reset(
+    loaded_dummy_data: DummyData,
+    monkeypatch: MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    def failing_reset(_: list[Any]) -> None:
+        msg = "valkey is unreachable"
+        raise ValkeyError(msg)
+
+    monkeypatch.setattr(connector_module, "reset_identity_cache", failing_reset)
+    graph = GraphConnector.get()
+    goner_extracted = loaded_dummy_data["organization_1"]
+    keeper_extracted = loaded_dummy_data["organization_2"]
+    goner_id = goner_extracted.stableTargetId
+    keeper_id = keeper_extracted.stableTargetId
+    goner = create_merged_item(goner_id, [goner_extracted], None, Validation.STRICT)
+    keeper = create_merged_item(keeper_id, [keeper_extracted], None, Validation.STRICT)
+
+    # the committed merge is not reported as failed
+    graph.merge_items(goner, keeper)
+
+    assert "could not reset identity cache" in caplog.text
+    rule_set = transform_raw_rule_set_to_rule_set_response(
+        graph.fetch_rule_set_response(str(goner_id)).one()
+    )
+    assert rule_set.additive.supersededBy == keeper_id
 
 
 @pytest.mark.parametrize(

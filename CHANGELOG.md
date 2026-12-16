@@ -14,7 +14,9 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   into the keeper's rule set and leaves the goner behind as a tombstone whose only value
   is `supersededBy`
 - the identity cache is reset for all extracted items that a merge moved, so that
-  re-running an extractor links to the keeper instead of resurrecting the goner
+  re-running an extractor links to the keeper instead of resurrecting the goner;
+  a stale entry that survives the reset is deleted by the first ingestion it fails,
+  so that assigning its identity again resolves to the keeper
 - a merge is rolled back when it would leave the goner with values of its own or with
   references still pointing at it, instead of a clean tombstone
 

@@ -18,6 +18,7 @@ from neo4j.exceptions import (
 )
 from packaging.version import Version
 from pydantic import ValidationError
+from valkey.exceptions import ValkeyError
 
 from mex.backend.exceptions import BackendError
 from mex.backend.graph.constants import NO_REFERENCE_SENTINEL
@@ -46,7 +47,7 @@ from mex.backend.graph.transform import (
     transform_reference_filters_to_raw_filters,
     validate_ingested_data,
 )
-from mex.backend.identity.helpers import reset_identity_cache
+from mex.backend.identity.helpers import forget_cached_identity, reset_identity_cache
 from mex.backend.merged.transform import merge_search_result_item
 from mex.backend.models import ReferenceFilter
 from mex.backend.rules.transform import (
@@ -631,6 +632,12 @@ class GraphConnector(BaseConnector):
         Only the merging operation may set `supersededBy`, edit a merged item that was
         merged away or point references at one, so every other ingestion is checked.
 
+        An extracted item whose own stable target id was merged away got it from a
+        stale identity cache entry, because merging moved all of the goner's extracted
+        items to the keeper in the graph. Its cache entry is deleted before raising,
+        so that assigning its identity again resolves to the keeper instead of
+        failing for good.
+
         Args:
             tx: Open transaction to run the query in
             model: Extracted model or rule set response about to be ingested
@@ -668,10 +675,21 @@ class GraphConnector(BaseConnector):
             return
         errors = []
         if keeper := superseded.pop(target_id, None):
-            errors.append(
-                f"{model.entityType}(stableTargetId='{target_id}', ...) cannot be "
-                f"edited, because it was merged into {keeper}, edit that item instead"
-            )
+            if isinstance(model, AnyRuleSetResponse):
+                errors.append(
+                    f"{model.entityType}(stableTargetId='{target_id}', ...) cannot be "
+                    f"edited, because it was merged into {keeper}, "
+                    "edit that item instead"
+                )
+            else:
+                forget_cached_identity(
+                    model.hadPrimarySource, model.identifierInPrimarySource
+                )
+                errors.append(
+                    f"{model.entityType}(stableTargetId='{target_id}', ...) has a "
+                    f"stale identity, because it was merged into {keeper}, the "
+                    "identity was reset, so assigning it again resolves to that item"
+                )
         errors.extend(
             f"{identifier} cannot be referenced, because it was merged into "
             f"{keeper}, reference that item instead"
@@ -1144,7 +1162,16 @@ class GraphConnector(BaseConnector):
                 raise
             else:
                 tx.commit()
-        reset_identity_cache(moved_identities)
+        try:
+            reset_identity_cache(moved_identities)
+        except ValkeyError:
+            # the merge is committed, so it must not be reported as failed:
+            # stale entries are deleted by ingestion, see `_check_not_superseded_tx`
+            logger.exception(
+                "could not reset identity cache after merging %s into %s",
+                goner.identifier,
+                keeper.identifier,
+            )
 
     def _delete_unless_superseded(
         self,
