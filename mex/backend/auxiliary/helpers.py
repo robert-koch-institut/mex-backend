@@ -58,7 +58,7 @@ def cached_organization(name: str) -> ExtractedOrganization:
     return result.organization
 
 
-# TODO: remove once mex-backend uses a mex-common release whose
+# TODO(HS): remove once mex-backend uses a mex-common release whose
 # `transform_organigram_units_to_organizational_units` sorts parents first
 def _sort_parents_first(
     units: list[ExtractedOrganizationalUnit],
