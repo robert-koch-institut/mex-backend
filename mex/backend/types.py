@@ -16,6 +16,7 @@ class AccessLevel(Enum):
 
     READ = "read"
     WRITE = "write"
+    ADMIN = "admin"
 
 
 class CacheConnectorType(Enum):

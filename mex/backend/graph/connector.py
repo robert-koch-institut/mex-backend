@@ -55,7 +55,7 @@ from mex.backend.rules.transform import (
     transform_raw_rule_set_to_rule_set_response,
     transform_raw_rules_to_rule_set_response,
 )
-from mex.backend.settings import BackendSettings
+from mex.backend.settings import BackendSettings, assert_flush_is_allowed
 from mex.backend.types import ReferenceFieldName
 from mex.common.connector import BaseConnector
 from mex.common.exceptions import MExError
@@ -1192,42 +1192,35 @@ class GraphConnector(BaseConnector):
     def flush(self) -> None:
         """Flush the database by deleting all nodes, constraints and indexes.
 
-        This operation only executes when debug mode is enabled in settings.
         Completely wipes the Neo4j database including all data, constraints,
-        and indexes. Used for testing and development cleanup.
+        and indexes. Callers are responsible for authorizing this, e.g. the
+        `DELETE /_system/graph` endpoints require an admin key or debug mode.
+        As a safety net, this refuses to run unless flushing or debug is enabled.
         """
-        settings = BackendSettings.get()
-        if settings.debug is True:
-            # the schema will be wiped along with the data, so the next connector
-            # that gets constructed needs to seed constraints and indexes again
-            GraphConnector._schema_seeded = False
-            with self.driver.session(default_access_mode=WRITE_ACCESS) as session:
-                session.run("MATCH (n) DETACH DELETE n;")
-                constraints = session.run("SHOW ALL CONSTRAINTS;")
-                for row in constraints.to_eager_result().records:
-                    session.run(f"DROP CONSTRAINT {row['name']};")
-                indexes = session.run("SHOW ALL INDEXES;")
-                for row in indexes.to_eager_result().records:
-                    session.run(f"DROP INDEX {row['name']};")
-        else:
-            msg = "database flush was attempted outside of debug mode"
-            raise MExError(msg)
+        assert_flush_is_allowed()
+        # the schema will be wiped along with the data, so the next connector
+        # that gets constructed needs to seed constraints and indexes again
+        GraphConnector._schema_seeded = False
+        with self.driver.session(default_access_mode=WRITE_ACCESS) as session:
+            session.run("MATCH (n) DETACH DELETE n;")
+            constraints = session.run("SHOW ALL CONSTRAINTS;")
+            for row in constraints.to_eager_result().records:
+                session.run(f"DROP CONSTRAINT {row['name']};")
+            indexes = session.run("SHOW ALL INDEXES;")
+            for row in indexes.to_eager_result().records:
+                session.run(f"DROP INDEX {row['name']};")
 
     def flush_data(self) -> None:
         """Flush the database by deleting all nodes, keeping the schema intact.
 
-        This operation only executes when debug mode is enabled in settings.
+        This operation only executes when flushing or debug mode is enabled.
         Unlike `flush`, constraints and indexes are left in place, so callers
         that only need a clean dataset (e.g. tests) can avoid the cost of
         dropping and recreating the schema on every reset.
         """
-        settings = BackendSettings.get()
-        if settings.debug is True:
-            with self.driver.session(default_access_mode=WRITE_ACCESS) as session:
-                session.run("MATCH (n) DETACH DELETE n;")
-        else:
-            msg = "database flush was attempted outside of debug mode"
-            raise MExError(msg)
+        assert_flush_is_allowed()
+        with self.driver.session(default_access_mode=WRITE_ACCESS) as session:
+            session.run("MATCH (n) DETACH DELETE n;")
 
 
 def get_graph_status() -> VersionStatus:
