@@ -697,12 +697,26 @@ RETURN
     )
 
 
-def test_lock_merge_participants(query_builder: QueryBuilder) -> None:
-    query = query_builder.lock_merge_participants()
+def test_fetch_referencing_identifiers(query_builder: QueryBuilder) -> None:
+    query = query_builder.fetch_referencing_identifiers()
     assert (
         query.render()
         == """\
-UNWIND [$goner_identifier, $keeper_identifier] AS lock_identifier
+MATCH (referenced:MergedPerson|MergedVariable|MergedDistribution {identifier: $identifier})
+OPTIONAL MATCH (component:ExtractedPerson|ExtractedVariable|ExtractedDistribution|AdditivePerson|AdditiveVariable|AdditiveDistribution)-[edge]->(referenced)
+WHERE type(edge) <> "stableTargetId"
+OPTIONAL MATCH (component)-[:stableTargetId]->(referencing:MergedPerson|MergedVariable|MergedDistribution)
+WITH DISTINCT referencing.identifier AS identifier ORDER BY identifier
+RETURN collect(identifier) AS identifiers;"""
+    )
+
+
+def test_lock_merged_items(query_builder: QueryBuilder) -> None:
+    query = query_builder.lock_merged_items()
+    assert (
+        query.render()
+        == """\
+UNWIND $identifiers AS lock_identifier
 WITH DISTINCT lock_identifier ORDER BY lock_identifier
 OPTIONAL MATCH (lock_node:MergedPerson|MergedVariable|MergedDistribution {identifier: lock_identifier})
 FOREACH (_ IN CASE WHEN lock_node IS NULL THEN [] ELSE [1] END |

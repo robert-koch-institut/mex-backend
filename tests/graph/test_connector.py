@@ -3107,6 +3107,103 @@ def test_mocked_graph_merge_items_maps_neo4j_errors(
     assert raised.value.is_retryable() is retryable
 
 
+@pytest.mark.integration
+def test_graph_merge_items_drops_goner_references_to_keeper(
+    loaded_dummy_data: DummyData,
+) -> None:
+    graph = GraphConnector.get()
+    keeper_extracted = loaded_dummy_data["unit_1"]
+    keeper_id = keeper_extracted.stableTargetId
+    # the goner references the keeper, but not itself
+    goner_extracted = ExtractedOrganizationalUnit(
+        hadPrimarySource=keeper_extracted.hadPrimarySource,
+        identifierInPrimarySource="ou-sub",
+        name=[Text(value="Sub Unit", language=TextLanguage.EN)],
+        parentUnit=keeper_id,
+    )
+    deque(graph.ingest_items([goner_extracted]))
+    goner_id = goner_extracted.stableTargetId
+    goner = create_merged_item(goner_id, [goner_extracted], None, Validation.STRICT)
+    keeper = create_merged_item(keeper_id, [keeper_extracted], None, Validation.STRICT)
+
+    graph.merge_items(goner, keeper)
+
+    # the moved item does not reference the keeper it belongs to now
+    with graph.driver.session() as session:
+        record = session.run(
+            "MATCH (extracted:ExtractedOrganizationalUnit {identifier: $identifier}) "
+            "RETURN "
+            "[(extracted)-[:stableTargetId]->(m) | m.identifier] AS owners, "
+            "[(extracted)-[:parentUnit]->(m) | m.identifier] AS parents",
+            identifier=str(goner_extracted.identifier),
+        ).single()
+    assert record is not None
+    assert record["owners"] == [str(keeper_id)]
+    assert record["parents"] == []
+
+
+@pytest.mark.integration
+def test_graph_merge_items_does_not_overwrite_concurrent_ingestion(
+    loaded_dummy_data: DummyData,
+) -> None:
+    """A referencing item changed by a concurrent ingestion must not be overwritten.
+
+    The new version of unit_2 drops its reference to the goner, so its ingestion
+    locks neither the goner nor the keeper. Only the lock the merge takes on unit_2
+    makes the merge wait and read the new version, instead of rewriting the old one.
+    """
+    graph = GraphConnector.get()
+    goner_extracted = loaded_dummy_data["organization_1"]
+    keeper_extracted = loaded_dummy_data["organization_2"]
+    goner_id = goner_extracted.stableTargetId
+    keeper_id = keeper_extracted.stableTargetId
+    goner = create_merged_item(goner_id, [goner_extracted], None, Validation.STRICT)
+    keeper = create_merged_item(keeper_id, [keeper_extracted], None, Validation.STRICT)
+    unit = loaded_dummy_data["unit_2"]
+    updated_unit = ExtractedOrganizationalUnit(
+        hadPrimarySource=unit.hadPrimarySource,
+        identifierInPrimarySource=unit.identifierInPrimarySource,
+        name=[Text(value="Unit 1.6 renamed", language=TextLanguage.EN)],
+    )
+    is_holding = threading.Event()
+    errors: dict[str, BaseException] = {}
+
+    def ingest_and_hold() -> None:
+        """Write the new version of unit_2, then keep the transaction open."""
+        try:
+            with (
+                graph.driver.session(default_access_mode=WRITE_ACCESS) as session,
+                session.begin_transaction() as tx,
+            ):
+                graph._check_not_superseded_tx(tx, updated_unit)
+                graph._run_ingest_in_transaction(tx, updated_unit)
+                is_holding.set()
+                time.sleep(1.0)
+                tx.commit()
+        except BaseException as error:  # noqa: BLE001
+            is_holding.set()
+            errors["ingest"] = error
+
+    ingest = threading.Thread(target=ingest_and_hold)
+    ingest.start()
+    assert is_holding.wait(timeout=10)
+    graph.merge_items(goner, keeper)
+    ingest.join(timeout=30)
+
+    assert "ingest" not in errors, errors.get("ingest")
+    with graph.driver.session() as session:
+        record = session.run(
+            "MATCH (extracted:ExtractedOrganizationalUnit {identifier: $identifier}) "
+            "RETURN "
+            "[(extracted)-[:name]->(text) | text.value] AS names, "
+            "[(extracted)-[:unitOf]->(m) | m.identifier] AS unit_of",
+            identifier=str(unit.identifier),
+        ).single()
+    assert record is not None
+    assert record["names"] == ["Unit 1.6 renamed"]
+    assert record["unit_of"] == []
+
+
 @pytest.mark.parametrize(
     ("goner_ref", "keeper_ref", "expected_failed"),
     [

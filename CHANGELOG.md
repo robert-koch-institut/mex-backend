@@ -19,6 +19,8 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   so that assigning its identity again resolves to the keeper
 - a merge is rolled back when it would leave the goner with values of its own or with
   references still pointing at it, instead of a clean tombstone
+- merging locks all items referencing the goner before rewriting them, so a concurrent
+  ingestion of one of them is not overwritten
 
 ### Changes
 

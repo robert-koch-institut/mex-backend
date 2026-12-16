@@ -780,6 +780,21 @@ class GraphConnector(BaseConnector):
                         tx.commit()
                 yield
 
+    def _lock_merged_items_tx(self, tx: Transaction, identifiers: list[str]) -> None:
+        """Take exclusive write locks on the given merged items.
+
+        Reads in neo4j's read-committed isolation take no locks, so reads that a
+        write depends on have to run behind these locks to not act on a stale result.
+
+        Args:
+            tx: Open transaction to run the query in
+            identifiers: Identifiers of the merged items to lock
+        """
+        query_builder = QueryBuilder.get()
+        self._run(
+            query_builder.lock_merged_items(), tx=tx, identifiers=identifiers
+        ).log_notifications()
+
     def _lock_merge_participants_tx(
         self,
         tx: Transaction,
@@ -788,16 +803,36 @@ class GraphConnector(BaseConnector):
     ) -> None:
         """Take exclusive write locks on the merged items taking part in a merge.
 
-        Reads in neo4j's read-committed isolation take no locks, so the precondition
-        check has to run behind these locks to not act on a stale result.
+        The precondition check has to run behind these locks to not act on a stale
+        result, see `_lock_merged_items_tx`.
+        """
+        self._lock_merged_items_tx(tx, [str(goner.identifier), str(keeper.identifier)])
+
+    def _lock_items_referencing_tx(self, tx: Transaction, item: AnyMergedModel) -> None:
+        """Take exclusive write locks on all merged items referencing the given item.
+
+        Ingestion locks the merged item it writes, so once these locks are held, the
+        referencing items cannot change until the merge commits. Without them, an
+        ingestion that drops its reference to the goner would lock neither the goner
+        nor the keeper, commit between reading and rewriting the item, and have its
+        changes overwritten. New references to the goner cannot appear in the
+        meantime either, because ingestion also locks every item it references.
+
+        Deadlocks with concurrent ingestions, which lock in a different order, are
+        detected by neo4j and surface as a retryable `MergingError`.
+
+        Args:
+            tx: Open transaction to run the queries in
+            item: Merged item whose referencing items to lock
         """
         query_builder = QueryBuilder.get()
-        lock_merge_participants_query = query_builder.lock_merge_participants()
-        tx.run(
-            lock_merge_participants_query.render(),
-            goner_identifier=str(goner.identifier),
-            keeper_identifier=str(keeper.identifier),
-        ).consume()
+        result = self._run(
+            query_builder.fetch_referencing_identifiers(),
+            tx=tx,
+            identifier=str(item.identifier),
+        )
+        if identifiers := result.one()["identifiers"]:
+            self._lock_merged_items_tx(tx, identifiers)
 
     @staticmethod
     def _raise_on_unmet_conditions(kind: str, results: dict[str, Any]) -> None:
@@ -1005,7 +1040,8 @@ class GraphConnector(BaseConnector):
 
         Args:
             tx: Open transaction to run the queries in
-            referencing_items: Merged search result items referencing the goner
+            referencing_items: Merged search result items referencing the goner,
+                and the goner itself
             goner: Merged item that is merged away
             keeper: Merged item that survives the merge
         """
@@ -1014,7 +1050,8 @@ class GraphConnector(BaseConnector):
         for item in referencing_items:
             item_identifier = str(item["identifier"])
             # the goner's own items belong to the keeper once they have been moved,
-            # which turns their references to the goner into self-references
+            # which turns their references to the goner or the keeper into
+            # self-references, that are dropped by redirecting them
             owner = (
                 keeper_identifier
                 if item_identifier == goner_identifier
@@ -1111,10 +1148,22 @@ class GraphConnector(BaseConnector):
         goner_identifier = str(goner.identifier)
         keeper_identifier = str(keeper.identifier)
 
-        # read everything that the rewrites below invalidate
+        # read everything that the rewrites below invalidate, behind locks
+        self._lock_items_referencing_tx(tx, goner)
         goner_rule_set = self._fetch_rule_set_tx(tx, goner)
         keeper_rule_set = self._fetch_rule_set_tx(tx, keeper)
-        referencing_items = self._fetch_items_referencing_tx(tx, goner)
+        # the goner's own extracted items may reference the keeper, which would turn
+        # into self-references once they are moved, so they are relinked as well
+        goner_item = self.fetch_merged_items(
+            query_string=None,
+            identifier=goner_identifier,
+            entity_type=None,
+            reference_filters=None,
+            skip=0,
+            limit=1,
+            tx=tx,
+        ).one()["items"][0]
+        referencing_items = [goner_item, *self._fetch_items_referencing_tx(tx, goner)]
 
         # move the goner's extracted items over, the keeper owns them from now on
         moved_identities = self._move_extracted_items_tx(tx, goner, keeper)
