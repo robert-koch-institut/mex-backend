@@ -1146,23 +1146,85 @@ class GraphConnector(BaseConnector):
                 tx.commit()
         reset_identity_cache(moved_identities)
 
-    def delete_item(self, identifier: str) -> Result:
-        """Delete a merged item including all extracted items and rule-sets."""
+    def _delete_unless_superseded(
+        self,
+        query: Query,
+        kind: str,
+        identifier: str,
+        /,
+        **parameters: Any,  # noqa: ANN401
+    ) -> Result:
+        """Run a delete query, unless the item was merged into another item.
+
+        The check runs in the same transaction as the deletion and behind the lock
+        that merging takes on its goner, see `fetch_superseded_items`. Otherwise a
+        merge committing between a separate check and the deletion would have its
+        tombstone deleted.
+
+        Args:
+            query: Delete query to run
+            kind: Kind of the deleted thing for error messages, e.g. `RuleSet`
+            identifier: Identifier of the merged item whose data to delete
+            parameters: Keyword parameters for the delete query
+
+        Raises:
+            SupersededItemError: When the item was merged into another item
+            DeletionFailedError: When the item could not be deleted
+
+        Returns:
+            Graph result of the delete query
+        """
+        settings = BackendSettings.get()
         query_builder = QueryBuilder.get()
-        query = query_builder.delete_merged_item()
-        try:
-            return self.commit(
-                query,
-                access_mode=WRITE_ACCESS,
-                identifier=str(identifier),
-            )
-        except ConstraintError as error:
-            msg = f"Deletion of MergedItem(stableTargetId='{identifier}', ...) failed."
-            raise DeletionFailedError(
-                msg,
-                errors=get_error_details_from_neo4j_error(identifier, error),
-                retryable=error.is_retryable(),
-            ) from None
+        with (
+            self.driver.session(default_access_mode=WRITE_ACCESS) as session,
+            session.begin_transaction(
+                timeout=settings.graph_tx_timeout,
+                metadata={"identifier": identifier},
+            ) as tx,
+        ):
+            try:
+                superseded = self._run(
+                    query_builder.fetch_superseded_items(),
+                    tx=tx,
+                    identifiers=[identifier],
+                ).one()["superseded"]
+                if superseded:
+                    keeper = superseded[0]["supersededBy"]
+                    msg = (
+                        f"{identifier} was merged into {keeper}, edit that item instead"
+                    )
+                    raise SupersededItemError(msg)
+                result = self._run(query, tx=tx, **parameters)
+                # deleting a node that still has relations fails on commit
+                tx.commit()
+            except ConstraintError as error:
+                msg = f"Deletion of {kind}(stableTargetId='{identifier}', ...) failed."
+                raise DeletionFailedError(
+                    msg,
+                    errors=get_error_details_from_neo4j_error(identifier, error),
+                    retryable=error.is_retryable(),
+                ) from None
+            except:
+                if not tx.closed():
+                    tx.rollback()
+                raise
+        return result
+
+    def delete_item(self, identifier: str) -> Result:
+        """Delete a merged item including all extracted items and rule-sets.
+
+        Raises:
+            SupersededItemError: When the item was merged into another item
+            DeletionFailedError: When the item is still referenced by other items
+        """
+        query_builder = QueryBuilder.get()
+        return self._delete_unless_superseded(
+            query_builder.delete_merged_item(),
+            "MergedItem",
+            str(identifier),
+            identifier=str(identifier),
+        )
 
     def delete_rule_set(self, stable_target_id: str) -> Result:
         """Delete a rule-set by stableTargetId.
@@ -1170,24 +1232,18 @@ class GraphConnector(BaseConnector):
         Deletes all additive, subtractive, preventive, and workflow rules connected to
         the given stableTargetId, along with their nested items and outbound
         connections.
+
+        Raises:
+            SupersededItemError: When the item was merged into another item, because
+                its rule set is the tombstone pointing at the keeper
         """
         query_builder = QueryBuilder.get()
-        query = query_builder.delete_rule_set()
-        try:
-            return self.commit(
-                query,
-                access_mode=WRITE_ACCESS,
-                stable_target_id=str(stable_target_id),
-            )
-        except ConstraintError as error:
-            msg = (
-                f"Deletion of RuleSet(stableTargetId='{stable_target_id}', ...) failed."
-            )
-            raise DeletionFailedError(
-                msg,
-                errors=get_error_details_from_neo4j_error(stable_target_id, error),
-                retryable=error.is_retryable(),
-            ) from None
+        return self._delete_unless_superseded(
+            query_builder.delete_rule_set(),
+            "RuleSet",
+            str(stable_target_id),
+            stable_target_id=str(stable_target_id),
+        )
 
     def flush(self) -> None:
         """Flush the database by deleting all nodes, constraints and indexes.

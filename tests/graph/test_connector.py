@@ -3191,15 +3191,21 @@ def test_mocked_graph_delete_item(mocked_graph: MockedGraph) -> None:
         "deleted_rule_count": 1,
         "deleted_nested_count": 3,
     }
-    mocked_graph.return_value = [deletion_summary]
+    mocked_graph.side_effect = [[{"superseded": []}], [deletion_summary]]
     graph = GraphConnector.get()
     result = graph.delete_item(Identifier.generate(99))
 
-    assert mocked_graph.call_args_list[-1] == call(
-        call("delete_merged_item"),
-        {"identifier": str(Identifier.generate(99))},
-        timeout=None,
-    )
+    # the superseded check runs in the same transaction, before the deletion
+    assert mocked_graph.call_args_list == [
+        call(
+            call("fetch_superseded_items"),
+            {"identifiers": [str(Identifier.generate(99))]},
+        ),
+        call(
+            call("delete_merged_item"),
+            {"identifier": str(Identifier.generate(99))},
+        ),
+    ]
 
     assert result.one() == deletion_summary
 
@@ -3212,17 +3218,73 @@ def test_mocked_graph_delete_rule_set(mocked_graph: MockedGraph) -> None:
         "deleted_rule_count": 2,
         "deleted_nested_count": 5,
     }
-    mocked_graph.return_value = [deletion_summary]
+    mocked_graph.side_effect = [[{"superseded": []}], [deletion_summary]]
     graph = GraphConnector.get()
     result = graph.delete_rule_set(Identifier.generate(99))
 
-    assert mocked_graph.call_args_list[-1] == call(
-        call("delete_rule_set"),
-        {"stable_target_id": str(Identifier.generate(99))},
-        timeout=None,
-    )
+    # the superseded check runs in the same transaction, before the deletion
+    assert mocked_graph.call_args_list == [
+        call(
+            call("fetch_superseded_items"),
+            {"identifiers": [str(Identifier.generate(99))]},
+        ),
+        call(
+            call("delete_rule_set"),
+            {"stable_target_id": str(Identifier.generate(99))},
+        ),
+    ]
 
     assert result.one() == deletion_summary
+
+
+@pytest.mark.parametrize("method", ["delete_item", "delete_rule_set"])
+@pytest.mark.usefixtures("mocked_query_class")
+def test_mocked_graph_delete_rejects_superseded_item(
+    mocked_graph: MockedGraph, method: str
+) -> None:
+    mocked_graph.side_effect = [
+        [
+            {
+                "superseded": [
+                    {"identifier": "goneritem00000", "supersededBy": "keeperitem0000"}
+                ]
+            }
+        ],
+    ]
+    graph = GraphConnector.get()
+
+    with pytest.raises(
+        SupersededItemError,
+        match=re.escape(
+            "goneritem00000 was merged into keeperitem0000, edit that item instead"
+        ),
+    ):
+        getattr(graph, method)("goneritem00000")
+
+    # only the check ran, nothing was deleted
+    assert mocked_graph.call_args_list == [
+        call(call("fetch_superseded_items"), {"identifiers": ["goneritem00000"]})
+    ]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("method", ["delete_item", "delete_rule_set"])
+def test_graph_delete_rejects_superseded_item(
+    loaded_dummy_data: DummyData, method: str
+) -> None:
+    goner_id = loaded_dummy_data["unit_1"].stableTargetId
+    keeper_id = loaded_dummy_data["unit_2"].stableTargetId
+    graph = GraphConnector.get()
+    _supersede(graph, goner_id, keeper_id)
+
+    with pytest.raises(SupersededItemError, match=f"was merged into {keeper_id}"):
+        getattr(graph, method)(str(goner_id))
+
+    # the tombstone was left intact
+    rule_set = transform_raw_rule_set_to_rule_set_response(
+        graph.fetch_rule_set_response(str(goner_id)).one()
+    )
+    assert rule_set.additive.supersededBy == keeper_id
 
 
 @pytest.mark.integration
