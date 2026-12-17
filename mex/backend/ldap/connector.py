@@ -8,13 +8,7 @@ import backoff
 from ldap3 import Connection, Server, Tls
 from ldap3.core.exceptions import LDAPExceptionError, LDAPSocketSendError
 
-from mex.common.connector import BaseConnector
-from mex.common.exceptions import (
-    EmptySearchResultError,
-    FoundMoreThanOneError,
-    MExError,
-)
-from mex.common.ldap.models import (
+from mex.backend.ldap.models import (
     LDAP_MODEL_CLASSES,
     AnyLDAPActor,
     AnyLDAPActorsTypeAdapter,
@@ -23,6 +17,12 @@ from mex.common.ldap.models import (
     LDAPFunctionalAccountsTypeAdapter,
     LDAPPerson,
     LDAPPersonsTypeAdapter,
+)
+from mex.common.connector import BaseConnector
+from mex.common.exceptions import (
+    EmptySearchResultError,
+    FoundMoreThanOneError,
+    MExError,
 )
 from mex.common.logging import logger
 from mex.common.models.base.container import PaginatedItemsContainer

@@ -20,12 +20,12 @@ from mex.backend.auxiliary.models import (
     LDAPPersonLookup,
 )
 from mex.backend.ldap.connector import LDAPConnector
-from mex.backend.security import has_read_access
-from mex.common.ldap.transform import (
+from mex.backend.ldap.transform import (
     transform_any_ldap_actor_to_extracted_persons_or_contact_points,
     transform_ldap_functional_account_to_extracted_contact_point,
     transform_ldap_person_to_extracted_person,
 )
+from mex.backend.security import has_read_access
 from mex.common.models import (
     ExtractedContactPoint,
     ExtractedPerson,

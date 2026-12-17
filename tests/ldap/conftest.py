@@ -15,7 +15,7 @@ from ldap3.core.exceptions import LDAPSocketOpenError
 from pytest import MonkeyPatch
 
 from mex.backend.ldap.connector import LDAPConnector
-from mex.common.ldap.models import LDAPActor, LDAPFunctionalAccount, LDAPPerson
+from mex.backend.ldap.models import LDAPActor, LDAPFunctionalAccount, LDAPPerson
 from mex.common.models import PaginatedItemsContainer
 from mex.common.transform import MExEncoder, normalize
 
