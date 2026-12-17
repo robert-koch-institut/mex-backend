@@ -94,6 +94,37 @@ def test_transform_ldap_person_to_extracted_person_without_known_unit(
     assert extracted_person.memberOf == []
 
 
+@pytest.mark.parametrize(
+    ("given_name", "expected"),
+    [
+        (["Sam"], ["Sample, Sam"]),
+        (["Sam", "Alex"], ["Sample, Sam Alex"]),
+    ],
+    ids=["single-given-name", "multiple-given-names"],
+)
+def test_transform_ldap_person_to_extracted_person_without_display_name(
+    extracted_primary_source_ids: dict[str, MergedPrimarySourceIdentifier],
+    rki_organization_id: MergedOrganizationIdentifier,
+    given_name: list[str],
+    expected: list[str],
+) -> None:
+    ldap_person = LDAPPerson(
+        employeeID="SampleS",
+        givenName=given_name,
+        objectGUID=UUID(int=42, version=4),
+        sn="Sample",
+    )
+
+    extracted_person = transform_ldap_person_to_extracted_person(
+        ldap_person,
+        extracted_primary_source_ids["ldap"],
+        {},
+        rki_organization_id,
+    )
+
+    assert extracted_person.fullName == expected
+
+
 def test_transform_ldap_functional_account_to_extracted_contact_point(
     extracted_primary_source_ids: dict[str, MergedPrimarySourceIdentifier],
 ) -> None:

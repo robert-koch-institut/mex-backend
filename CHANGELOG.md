@@ -31,6 +31,10 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Fixed
 
+- `ExtractedPerson.fullName` for LDAP persons without a `displayName` no longer
+  contains the list repr of their given names (`"Sample, ['Sam']"`), but the given
+  names joined by spaces (`"Sample, Sam"`)
+
 ### Security
 
 ## [4.13.0] - 2026-12-15

@@ -45,7 +45,7 @@ def transform_ldap_person_to_extracted_person(
         familyName=[ldap_person.sn],
         fullName=[ldap_person.displayName]
         if ldap_person.displayName
-        else [f"{ldap_person.sn}, {ldap_person.givenName}"],
+        else [f"{ldap_person.sn}, {' '.join(ldap_person.givenName)}"],
         givenName=ldap_person.givenName,
         isniId=[],
         memberOf=person_unit_ids,
