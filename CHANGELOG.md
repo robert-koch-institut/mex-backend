@@ -17,6 +17,11 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Fixed
 
+- ingesting the organigram units no longer fails with an `IngestionError` when the
+  organigram lists a unit before its parent unit, the backend now ingests its own
+  organigram units parents first (items sent to `POST /ingest` still have to be in
+  order)
+
 ### Security
 
 ## [4.13.0] - 2026-12-15

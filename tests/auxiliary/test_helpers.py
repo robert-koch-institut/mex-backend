@@ -1,3 +1,5 @@
+from typing import TYPE_CHECKING
+
 import pytest
 from pytest import MonkeyPatch
 
@@ -12,15 +14,23 @@ from mex.backend.auxiliary.helpers import (
     cached_primary_source,
 )
 from mex.backend.extracted.helpers import search_extracted_items_in_graph
+from mex.backend.graph.connector import GraphConnector
 from mex.backend.graph.exceptions import NoResultFoundError
 from mex.backend.models import ReferenceFilter
 from mex.backend.types import ReferenceFieldName
+from mex.common.exceptions import MExError
 from mex.common.models import (
+    AnyExtractedModel,
     ExtractedOrganization,
+    ExtractedOrganizationalUnit,
     ExtractedPrimarySource,
 )
-from mex.common.types import Identifier
+from mex.common.organigram.models import OrganigramUnit
+from mex.common.types import Identifier, Text, TextLanguage
 from tests.conftest import get_graph
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
 
 
 def test_cached_primary_source() -> None:
@@ -89,6 +99,61 @@ def test_cached_organizational_units() -> None:
         ],
     )
     assert ingested.total == 3, get_graph()
+
+
+@pytest.mark.usefixtures("mocked_wikidata")
+def test_cached_organizational_units_child_before_parent(
+    monkeypatch: MonkeyPatch,
+) -> None:
+    units = [
+        OrganigramUnit(
+            identifier=identifier,
+            name=[Text(value=identifier, language=TextLanguage.EN)],
+            shortName=[Text(value=identifier)],
+            parentUnit=parent,
+        )
+        for identifier, parent in [
+            ("grandchild-unit", "child-unit"),
+            ("child-unit", "parent-unit"),
+            ("parent-unit", None),
+        ]
+    ]
+    monkeypatch.setattr(helpers, "extract_organigram_units", lambda: units)
+    ingested: list[AnyExtractedModel] = []
+
+    def ingest_items(
+        _self: GraphConnector, models: Iterable[AnyExtractedModel]
+    ) -> Iterable[AnyExtractedModel]:
+        ingested.extend(models)
+        return ingested
+
+    monkeypatch.setattr(GraphConnector, "ingest_items", ingest_items)
+
+    result = cached_organizational_units()
+
+    expected = ["parent-unit", "child-unit", "grandchild-unit"]
+    assert [r.identifierInPrimarySource for r in result] == expected
+    assert [
+        i.identifierInPrimarySource
+        for i in ingested
+        if isinstance(i, ExtractedOrganizationalUnit)
+    ] == expected
+
+
+@pytest.mark.usefixtures("mocked_wikidata")
+def test_cached_organizational_units_cycle(monkeypatch: MonkeyPatch) -> None:
+    units = [
+        OrganigramUnit(
+            identifier=identifier,
+            name=[Text(value=identifier, language=TextLanguage.EN)],
+            shortName=[Text(value=identifier)],
+            parentUnit=parent,
+        )
+        for identifier, parent in [("unit-a", "unit-b"), ("unit-b", "unit-a")]
+    ]
+    monkeypatch.setattr(helpers, "extract_organigram_units", lambda: units)
+    with pytest.raises(MExError, match="cycle"):
+        cached_organizational_units()
 
 
 @pytest.mark.usefixtures("mocked_wikidata")
