@@ -43,6 +43,10 @@ def test_get_persons() -> None:
     assert missing.total == 0
     assert missing.items == []
 
+    past_the_end = connector.get_persons(offset=3)
+    assert past_the_end.total == 3
+    assert past_the_end.items == []
+
 
 @pytest.mark.usefixtures("mocked_ldap")
 def test_get_functional_accounts() -> None:
@@ -55,6 +59,10 @@ def test_get_functional_accounts() -> None:
     missing = connector.get_functional_accounts(mail="does-not-exist@rki.de")
     assert missing.total == 0
     assert missing.items == []
+
+    past_the_end = connector.get_functional_accounts(mail="help@account.test", offset=1)
+    assert past_the_end.total == 1
+    assert past_the_end.items == []
 
 
 @pytest.mark.usefixtures("mocked_ldap")
@@ -153,8 +161,10 @@ def test_pagination(monkeypatch: MonkeyPatch) -> None:
     with pytest.raises(ValueError, match=re.compile(r">= 0")):
         connector._fetch("(objectCategory=Person)", -1, 100)
 
-    with pytest.raises(ValueError, match="offset exceeds the total number of elements"):
-        connector._fetch("(objectCategory=Person)", 100, 1100)
+    for offset in (1022, 1100):
+        response = connector._fetch("(objectCategory=Person)", 100, offset)
+        assert response.total == 1022
+        assert response.raw_items == []
 
     response = connector._fetch("(objectCategory=Person)", 33, 100)
     assert response.total == 1022

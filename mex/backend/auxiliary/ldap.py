@@ -1,4 +1,3 @@
-from functools import partial
 from typing import Annotated
 
 from fastapi import APIRouter, Body, Depends, Query
@@ -12,7 +11,6 @@ from mex.backend.auxiliary.helpers import (
     cached_organization,
     cached_organizational_units,
     cached_primary_source,
-    fetch_ldap_page,
 )
 from mex.backend.auxiliary.models import (
     AnyLDAPLookup,
@@ -55,10 +53,8 @@ def search_persons_or_contact_points_in_ldap(
         Paginated list of ExtractedPersons and ExtractedContactPoints
     """
     connector = LDAPConnector.get()
-    ldap_actors = fetch_ldap_page(
-        partial(connector.get_persons_or_functional_accounts, query=q),
-        limit=limit,
-        offset=offset,
+    ldap_actors = connector.get_persons_or_functional_accounts(
+        query=q, limit=limit, offset=offset
     )
     extracted_persons_or_contact_points = (
         transform_any_ldap_actor_to_extracted_persons_or_contact_points(
@@ -105,17 +101,14 @@ def _search_persons_in_ldap(
 ) -> PaginatedItemsContainer[ExtractedPerson | ExtractedContactPoint]:
     """Look up LDAP persons and transform them into ExtractedPersons."""
     connector = LDAPConnector.get()
-    ldap_persons = fetch_ldap_page(
-        partial(
-            connector.get_persons,
-            display_name=lookup.displayName,
-            employee_id=lookup.employeeId,
-            given_name=lookup.givenName,
-            mail=lookup.mail,
-            object_guid=lookup.objectGuid,
-            sam_account_name=lookup.samAccountName,
-            surname=lookup.surname,
-        ),
+    ldap_persons = connector.get_persons(
+        display_name=lookup.displayName,
+        employee_id=lookup.employeeId,
+        given_name=lookup.givenName,
+        mail=lookup.mail,
+        object_guid=lookup.objectGuid,
+        sam_account_name=lookup.samAccountName,
+        surname=lookup.surname,
         limit=lookup.limit,
         offset=lookup.skip,
     )
@@ -142,10 +135,8 @@ def _search_functional_accounts_in_ldap(
 ) -> PaginatedItemsContainer[ExtractedPerson | ExtractedContactPoint]:
     """Look up LDAP functional accounts and transform them into contact points."""
     connector = LDAPConnector.get()
-    ldap_functional_accounts = fetch_ldap_page(
-        partial(connector.get_functional_accounts, mail=lookup.mail),
-        limit=lookup.limit,
-        offset=lookup.skip,
+    ldap_functional_accounts = connector.get_functional_accounts(
+        mail=lookup.mail, limit=lookup.limit, offset=lookup.skip
     )
     extracted_contact_points = [
         transform_ldap_functional_account_to_extracted_contact_point(

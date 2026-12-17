@@ -134,16 +134,10 @@ class LDAPConnector(BaseConnector):
         valid_items = [
             attributes for item in response if (attributes := item.get("attributes"))
         ]
-        total = len(valid_items)
-        if total == 0:
-            return LDAPFetchResult(total=0, raw_items=[])
-
-        if offset >= total:
-            msg = "offset exceeds the total number of elements"
-            raise ValueError(msg)
-
+        # an offset at or past the total returns an empty page with the correct total,
+        # just like the graph-backed search endpoints do
         return LDAPFetchResult(
-            total=total, raw_items=valid_items[offset : offset + limit]
+            total=len(valid_items), raw_items=valid_items[offset : offset + limit]
         )
 
     @staticmethod

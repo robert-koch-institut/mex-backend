@@ -20,6 +20,10 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - copy the LDAP models (`mex.backend.ldap.models`) and the LDAP -> Extracted
   transforms the routes use (`mex.backend.ldap.transform`) from `mex-common` into this
   repo. Nothing in `mex-backend` imports `mex.common.ldap` any more.
+- `mex.backend.ldap.connector.LDAPConnector` returns an empty page with the correct
+  `total` when the offset is at or past the last result, instead of raising a
+  `ValueError`. This replaces the route-level workaround behind `GET /ldap` and
+  `POST /ldap/_search`; their responses are unchanged.
 
 ### Deprecated
 

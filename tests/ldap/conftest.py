@@ -96,10 +96,6 @@ def _paginate(
     matched: Sequence[LDAPActor], offset: int, limit: int
 ) -> PaginatedItemsContainer[LDAPActor]:
     """Return one page of matched actors, like the real `LDAPConnector`."""
-    if matched and offset >= len(matched):
-        # mirror the real `LDAPConnector`, which raises when skipping past the end
-        msg = "offset exceeds the total number of elements"
-        raise ValueError(msg)
     return PaginatedItemsContainer[LDAPActor](
         items=list(matched[offset : offset + limit]),
         total=len(matched),
