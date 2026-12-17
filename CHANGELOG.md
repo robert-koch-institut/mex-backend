@@ -9,11 +9,40 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
+- implemented the merging operation: `POST /merge` now moves the goner's extracted items
+  to the keeper, re-links all references to the goner, migrates the goner's rule values
+  into the keeper's rule set and leaves the goner behind as a tombstone whose only value
+  is `supersededBy`
+- the identity cache is reset for all extracted items that a merge moved, so that
+  re-running an extractor links to the keeper instead of resurrecting the goner;
+  a stale entry that survives the reset is deleted by the first ingestion it fails,
+  so that assigning its identity again resolves to the keeper
+- a merge is rolled back when it would leave the goner with values of its own or with
+  references still pointing at it, instead of a clean tombstone
+- merging locks all items referencing the goner before rewriting them, so a concurrent
+  ingestion of one of them is not overwritten
+
 ### Changes
+
+- BREAKING: require neo4j 2026.11.0 or newer, because merging relies on its locking
+  behavior to not lose concurrent updates of items referencing the goner
+- merging leaves the goner behind as a tombstone whose only value is `supersededBy`;
+  tombstones are returned by merged-item, preview-item and publishable-merged-item
+  search and get endpoints, consumers can tell them apart by `supersededBy`
+- superseded merged items can no longer be edited: `POST /ingest`, `PUT /rule-set`,
+  `DELETE /rule-set` and `DELETE /merged-item` reject them with a 400 error
+- superseded merged items can no longer be referenced: `POST /ingest`, `POST /rule-set`
+  and `PUT /rule-set` reject items that point at them with a 400 error
+- `supersededBy` can only be set by `POST /merge`, every other endpoint rejects it
+- `POST /merge` rejects goners referenced by more than
+  `MEX_BACKEND_MERGE_MAX_REFERENCING_ITEMS` (default 1000) merged items, and responds
+  with 400 or 429 instead of 500 when the database fails during a merge
 
 ### Deprecated
 
 ### Removed
+
+- removed the one-off workflow migration scripts
 
 ### Fixed
 

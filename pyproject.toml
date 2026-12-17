@@ -116,9 +116,6 @@ select = ["ALL"]
 "docs/**" = [
     "INP001",   # Docs folder does not need to be a package
 ]
-"scripts/**" = [
-    "INP001",   # Scripts folder does not need to be a package
-]
 "**/main.py" = [
     "N803",     # Allow dromedaryCase query parameters
 ]
@@ -166,11 +163,5 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["mex"]
 
-[tool.hatch.build.targets.wheel.force-include]
-"scripts" = "mex/backend/scripts"
-
 [tool.hatch.build.targets.sdist]
 packages = ["mex"]
-
-[tool.hatch.build.targets.sdist.force-include]
-"scripts" = "scripts"
