@@ -67,6 +67,7 @@ if TYPE_CHECKING:
     from neo4j import Transaction
 
     from mex.backend.settings import BackendSettings
+    from mex.common.identity import Identity
 
 
 @pytest.fixture
@@ -76,7 +77,7 @@ def mocked_query_class(monkeypatch: MonkeyPatch) -> None:
 
 @pytest.mark.usefixtures("mocked_query_class")
 def test_check_connectivity_and_authentication(mocked_graph: MockedGraph) -> None:
-    mocked_graph.return_value = [{"version": "2026.07.1"}]
+    mocked_graph.return_value = [{"version": "2026.11.0"}]
     graph = GraphConnector.get()
     graph._check_connectivity_and_authentication()
 
@@ -95,11 +96,11 @@ def test_check_connectivity_and_authentication_error(mocked_graph: MockedGraph) 
 def test_check_connectivity_and_authentication_incompatible_version(
     mocked_graph: MockedGraph,
 ) -> None:
-    mocked_graph.return_value = [{"version": "2025.5.0"}]
+    mocked_graph.return_value = [{"version": "2026.10.2"}]
     graph = GraphConnector.get()
     with pytest.raises(
         IncompatibleVersionError,
-        match=re.escape("requires 2025.6.0 or newer, but connected to 2025.5.0"),
+        match=re.escape("requires 2026.11.0 or newer, but connected to 2026.10.2"),
     ):
         graph._check_connectivity_and_authentication()
 
@@ -3145,12 +3146,15 @@ def test_graph_merge_items_drops_goner_references_to_keeper(
 @pytest.mark.integration
 def test_graph_merge_items_does_not_overwrite_concurrent_ingestion(
     loaded_dummy_data: DummyData,
+    monkeypatch: MonkeyPatch,
 ) -> None:
     """A referencing item changed by a concurrent ingestion must not be overwritten.
 
-    The new version of unit_2 drops its reference to the goner, so its ingestion
-    locks neither the goner nor the keeper. Only the lock the merge takes on unit_2
-    makes the merge wait and read the new version, instead of rewriting the old one.
+    The ingestion starts after the merge has read unit_2, but before it rewrites it.
+    The lock the merge holds on unit_2 keeps the ingestion from committing in between.
+    Merging and ingestion lock in a different order, so neo4j may resolve a deadlock
+    by aborting one of them, which is fine as long as that is reported as retryable
+    and retrying it lands the new version, instead of it being silently overwritten.
     """
     graph = GraphConnector.get()
     goner_extracted = loaded_dummy_data["organization_1"]
@@ -3160,37 +3164,51 @@ def test_graph_merge_items_does_not_overwrite_concurrent_ingestion(
     goner = create_merged_item(goner_id, [goner_extracted], None, Validation.STRICT)
     keeper = create_merged_item(keeper_id, [keeper_extracted], None, Validation.STRICT)
     unit = loaded_dummy_data["unit_2"]
+    # the new version drops its reference to the goner
     updated_unit = ExtractedOrganizationalUnit(
         hadPrimarySource=unit.hadPrimarySource,
         identifierInPrimarySource=unit.identifierInPrimarySource,
         name=[Text(value="Unit 1.6 renamed", language=TextLanguage.EN)],
     )
-    is_holding = threading.Event()
     errors: dict[str, BaseException] = {}
 
-    def ingest_and_hold() -> None:
-        """Write the new version of unit_2, then keep the transaction open."""
+    def ingest_updated_unit() -> None:
         try:
-            with (
-                graph.driver.session(default_access_mode=WRITE_ACCESS) as session,
-                session.begin_transaction() as tx,
-            ):
-                graph._check_not_superseded_tx(tx, updated_unit)
-                graph._run_ingest_in_transaction(tx, updated_unit)
-                is_holding.set()
-                time.sleep(1.0)
-                tx.commit()
+            deque(graph.ingest_items([updated_unit]))
         except BaseException as error:  # noqa: BLE001
-            is_holding.set()
             errors["ingest"] = error
 
-    ingest = threading.Thread(target=ingest_and_hold)
-    ingest.start()
-    assert is_holding.wait(timeout=10)
-    graph.merge_items(goner, keeper)
-    ingest.join(timeout=30)
+    ingest = threading.Thread(target=ingest_updated_unit)
+    move_extracted_items = graph._move_extracted_items_tx
 
-    assert "ingest" not in errors, errors.get("ingest")
+    def ingest_between_read_and_rewrite(
+        tx: Transaction, goner: AnyMergedModel, keeper: AnyMergedModel
+    ) -> list[Identity]:
+        if ingest.ident is None:
+            ingest.start()
+            ingest.join(timeout=1.0)
+        return move_extracted_items(tx, goner, keeper)
+
+    monkeypatch.setattr(
+        graph, "_move_extracted_items_tx", ingest_between_read_and_rewrite
+    )
+
+    try:
+        graph.merge_items(goner, keeper)
+    except MergingError as error:
+        assert error.is_retryable(), error  # noqa: PT017
+        graph.merge_items(goner, keeper)
+    ingest.join(timeout=30)
+    if ingest_error := errors.get("ingest"):
+        assert isinstance(ingest_error, IngestionError), ingest_error
+        assert ingest_error.is_retryable(), ingest_error
+        deque(graph.ingest_items([updated_unit]))
+
+    # the goner was merged and the new version of unit_2 survived
+    rule_set = transform_raw_rule_set_to_rule_set_response(
+        graph.fetch_rule_set_response(str(goner_id)).one()
+    )
+    assert rule_set.additive.supersededBy == keeper_id
     with graph.driver.session() as session:
         record = session.run(
             "MATCH (extracted:ExtractedOrganizationalUnit {identifier: $identifier}) "

@@ -24,6 +24,8 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Changes
 
+- BREAKING: require neo4j 2026.11.0 or newer, because merging relies on its locking
+  behavior to not lose concurrent updates of items referencing the goner
 - merging leaves the goner behind as a tombstone whose only value is `supersededBy`;
   tombstones are returned by merged-item, preview-item and publishable-merged-item
   search and get endpoints, consumers can tell them apart by `supersededBy`

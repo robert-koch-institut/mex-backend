@@ -94,11 +94,9 @@ if TYPE_CHECKING:
     from mex.common.types import Identifier
 
 
-# `merge_item.cql` uses the Cypher 25 conditional subquery syntax
-# (`CALL (...) { WHEN ... THEN ... }`), which Neo4j only introduced in 2025.6.0 as
-# part of Cypher 25's initial release. See the Cypher Manual's conditional-queries
-# page and Neo4j's developer blog on Cypher conditional queries.
-MIN_NEO4J_VERSION = Version("2025.6.0")
+# The locking that merging relies on is only verified against 2026.11.0, earlier
+# versions differ in whether changing a relationship locks its end nodes on commit.
+MIN_NEO4J_VERSION = Version("2026.11.0")
 
 
 class GraphConnector(BaseConnector):
@@ -762,8 +760,12 @@ class GraphConnector(BaseConnector):
                     try:
                         self._check_not_superseded_tx(tx, model)
                         self._run_ingest_in_transaction(tx, model)
+                        # some locks are only taken on commit, so deadlocks with
+                        # concurrent writers can surface here as well
+                        tx.commit()
                     except Neo4jError as error:
-                        tx.rollback()
+                        if not tx.closed():
+                            tx.rollback()
                         msg = (
                             f"{type(error).__name__} caused by {model.entityType}"
                             f"(stableTargetId='{model.stableTargetId}', ...)"
@@ -774,10 +776,9 @@ class GraphConnector(BaseConnector):
                             retryable=error.is_retryable(),
                         ) from None
                     except:
-                        tx.rollback()
+                        if not tx.closed():
+                            tx.rollback()
                         raise
-                    else:
-                        tx.commit()
                 yield
 
     def _lock_merged_items_tx(self, tx: Transaction, identifiers: list[str]) -> None:
@@ -813,13 +814,15 @@ class GraphConnector(BaseConnector):
 
         Ingestion locks the merged item it writes, so once these locks are held, the
         referencing items cannot change until the merge commits. Without them, an
-        ingestion that drops its reference to the goner would lock neither the goner
-        nor the keeper, commit between reading and rewriting the item, and have its
-        changes overwritten. New references to the goner cannot appear in the
-        meantime either, because ingestion also locks every item it references.
+        ingestion that drops its reference to the goner takes no lock the merge holds,
+        at least on some neo4j versions, so it could commit between reading and
+        rewriting the item and have its changes overwritten. New references to the
+        goner cannot appear in the meantime either, because ingestion also locks every
+        item it references.
 
-        Deadlocks with concurrent ingestions, which lock in a different order, are
-        detected by neo4j and surface as a retryable `MergingError`.
+        Merging and ingestion lock in a different order, so they can still deadlock.
+        Neo4j detects that and aborts one of them, which surfaces as a retryable
+        `MergingError` or `IngestionError` instead of a silently lost update.
 
         Args:
             tx: Open transaction to run the queries in
