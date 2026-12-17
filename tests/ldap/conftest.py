@@ -180,7 +180,9 @@ def mocked_ldap(request: pytest.FixtureRequest, monkeypatch: MonkeyPatch) -> Non
             ldap_mock_searcher(test_persons_and_functional_accounts_ldap),
         )
     elif request.param == "ldap_mock_server":
-        if "MEX_LDAP_SEARCH_BASE" not in os.environ:
+        if not {"MEX_BACKEND_LDAP_SEARCH_BASE", "MEX_LDAP_SEARCH_BASE"} & set(
+            os.environ
+        ):
             pytest.skip("LDAP mock server not configured")
         else:
             # TODO(ND): Make this configurable in mex-common

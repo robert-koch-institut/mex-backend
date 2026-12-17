@@ -18,6 +18,7 @@ from mex.backend.ldap.models import (
     LDAPPerson,
     LDAPPersonsTypeAdapter,
 )
+from mex.backend.settings import BackendSettings
 from mex.common.connector import BaseConnector
 from mex.common.exceptions import (
     EmptySearchResultError,
@@ -26,7 +27,6 @@ from mex.common.exceptions import (
 )
 from mex.common.logging import logger
 from mex.common.models.base.container import PaginatedItemsContainer
-from mex.common.settings import BaseSettings
 
 LDAP_FETCH_CACHE_SIZE = 5000
 
@@ -36,15 +36,15 @@ class LDAPConnector(BaseConnector):
 
     def __init__(self) -> None:
         """Create a new LDAP connection."""
-        settings = BaseSettings.get()
-        self._search_base = settings.ldap_search_base
+        settings = BackendSettings.get()
+        self._search_base = settings.backend_ldap_search_base
         self._connection = self._setup_connection()
         self._cached_fetch_all = lru_cache(LDAP_FETCH_CACHE_SIZE)(self._fetch_all)
 
     def _setup_connection(self) -> Connection:
         """Set up a new LDAP connection."""
-        settings = BaseSettings.get()
-        url = urlsplit(settings.ldap_url.get_secret_value())
+        settings = BackendSettings.get()
+        url = urlsplit(settings.backend_ldap_url.get_secret_value())
         host = str(url.hostname)
         port = int(url.port) if url.port else None
         if isinstance(settings.verify_session, bool):

@@ -79,7 +79,7 @@ def is_ldap_authenticated(
         username
     """
     settings = BackendSettings.get()
-    url = urlsplit(settings.ldap_url.get_secret_value())
+    url = urlsplit(settings.backend_ldap_url.get_secret_value())
     host = str(url.hostname)
     port = int(url.port) if url.port else None
     server = Server(host, port, use_ssl=True)

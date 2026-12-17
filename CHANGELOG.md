@@ -9,6 +9,9 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
+- settings `MEX_BACKEND_LDAP_URL` and `MEX_BACKEND_LDAP_SEARCH_BASE` configure the
+  LDAP connection of mex-backend's own `LDAPConnector` and of the LDAP login
+
 ### Changes
 
 - copy `LDAPConnector` from `mex-common` (`mex.common.ldap.connector`) into this repo
@@ -26,6 +29,12 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   `POST /ldap/_search`; their responses are unchanged.
 
 ### Deprecated
+
+- `MEX_LDAP_URL` and `MEX_LDAP_SEARCH_BASE` (inherited from mex-common) are
+  deprecated for mex-backend, use `MEX_BACKEND_LDAP_URL` and
+  `MEX_BACKEND_LDAP_SEARCH_BASE` instead. Until they are removed, they are still read
+  from the environment and `.env` files as a fallback, with a `FutureWarning`. When
+  both the old and the new name are set, the new one wins
 
 ### Removed
 
