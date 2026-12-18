@@ -43,10 +43,6 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - `ExtractedPerson.fullName` for LDAP persons without a `displayName` no longer
   contains the list repr of their given names (`"Sample, ['Sam']"`), but the given
   names joined by spaces (`"Sample, Sam"`)
-- ingesting the organigram units no longer fails with an `IngestionError` when the
-  organigram lists a unit before its parent unit, the backend now ingests its own
-  organigram units parents first (items sent to `POST /ingest` still have to be in
-  order)
 
 ### Security
 
