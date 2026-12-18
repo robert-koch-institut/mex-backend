@@ -119,7 +119,7 @@ def test_has_read_access_with_api_key() -> None:
 
 def test_is_ldap_authenticated_success() -> None:
     with patch("mex.backend.security.BackendSettings.get") as mock_settings:
-        mock_settings.return_value.ldap_url.get_secret_value.return_value = (
+        mock_settings.return_value.backend_ldap_url.get_secret_value.return_value = (
             "ldaps://ldap.example.com:636"
         )
         with patch("mex.backend.security.Connection") as mock_connection:
@@ -136,7 +136,7 @@ def test_is_ldap_authenticated_bind_error() -> None:
         password="wrong_password",  # noqa: S106
     )
     with patch("mex.backend.security.BackendSettings.get") as mock_settings:
-        mock_settings.return_value.ldap_url.get_secret_value.return_value = (
+        mock_settings.return_value.backend_ldap_url.get_secret_value.return_value = (
             "ldaps://ldap.example.com:636"
         )
         with patch(
@@ -150,7 +150,7 @@ def test_is_ldap_authenticated_bind_error() -> None:
 
 def test_is_ldap_authenticated_server_not_available() -> None:
     with patch("mex.backend.security.BackendSettings.get") as mock_settings:
-        mock_settings.return_value.ldap_url.get_secret_value.return_value = (
+        mock_settings.return_value.backend_ldap_url.get_secret_value.return_value = (
             "ldaps://ldap.example.com:636"
         )
         with patch("mex.backend.security.Connection") as mock_connection:
