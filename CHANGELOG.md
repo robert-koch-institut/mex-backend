@@ -11,6 +11,8 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Changes
 
+- pin mex-model at 5.2
+
 ### Deprecated
 
 ### Removed
