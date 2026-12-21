@@ -697,18 +697,50 @@ RETURN
     )
 
 
-def test_lock_merge_participants(query_builder: QueryBuilder) -> None:
-    query = query_builder.lock_merge_participants()
+def test_fetch_referencing_identifiers(query_builder: QueryBuilder) -> None:
+    query = query_builder.fetch_referencing_identifiers()
     assert (
         query.render()
         == """\
-UNWIND [$goner_identifier, $keeper_identifier] AS lock_identifier
+MATCH (referenced:MergedPerson|MergedVariable|MergedDistribution {identifier: $identifier})
+OPTIONAL MATCH (component:ExtractedPerson|ExtractedVariable|ExtractedDistribution|AdditivePerson|AdditiveVariable|AdditiveDistribution)-[edge]->(referenced)
+WHERE type(edge) <> "stableTargetId"
+OPTIONAL MATCH (component)-[:stableTargetId]->(referencing:MergedPerson|MergedVariable|MergedDistribution)
+WITH DISTINCT referencing.identifier AS identifier ORDER BY identifier
+RETURN collect(identifier) AS identifiers;"""
+    )
+
+
+def test_lock_merged_items(query_builder: QueryBuilder) -> None:
+    query = query_builder.lock_merged_items()
+    assert (
+        query.render()
+        == """\
+UNWIND $identifiers AS lock_identifier
 WITH DISTINCT lock_identifier ORDER BY lock_identifier
 OPTIONAL MATCH (lock_node:MergedPerson|MergedVariable|MergedDistribution {identifier: lock_identifier})
 FOREACH (_ IN CASE WHEN lock_node IS NULL THEN [] ELSE [1] END |
    SET lock_node._lock = true
    REMOVE lock_node._lock
 );"""
+    )
+
+
+def test_fetch_superseded_items(query_builder: QueryBuilder) -> None:
+    query = query_builder.fetch_superseded_items()
+    assert (
+        query.render()
+        == """\
+UNWIND $identifiers AS lock_identifier
+WITH DISTINCT lock_identifier ORDER BY lock_identifier
+OPTIONAL MATCH (merged:MergedPerson|MergedVariable|MergedDistribution {identifier: lock_identifier})
+FOREACH (_ IN CASE WHEN merged IS NULL THEN [] ELSE [1] END |
+   SET merged._lock = true
+   REMOVE merged._lock
+)
+WITH merged WHERE merged IS NOT NULL
+MATCH (merged)<-[:stableTargetId]-(:AdditivePerson|AdditiveVariable|AdditiveDistribution)-[:supersededBy]->(keeper:MergedPerson|MergedVariable|MergedDistribution)
+RETURN collect({identifier: merged.identifier, supersededBy: keeper.identifier}) AS superseded;"""
     )
 
 
@@ -730,8 +762,55 @@ WITH
    END AS goner_not_superseded,
    CASE WHEN keeper IS NOT NULL THEN
       NOT EXISTS { (keeper)<-[:stableTargetId]-(:AdditivePerson|AdditiveVariable|AdditiveDistribution)-[:supersededBy]->() }
-   END AS keeper_not_superseded
+   END AS keeper_not_superseded,
+   CASE WHEN goner IS NOT NULL THEN
+      COUNT {
+         MATCH (component:ExtractedPerson|ExtractedVariable|ExtractedDistribution|AdditivePerson|AdditiveVariable|AdditiveDistribution)-[edge]->(goner)
+         WHERE type(edge) <> "stableTargetId"
+         MATCH (component)-[:stableTargetId]->(referencing:MergedPerson|MergedVariable|MergedDistribution)
+         RETURN DISTINCT referencing
+      } <= $max_referencing_items
+   END AS goner_referencing_items_within_limit
 RETURN *;"""
+    )
+
+
+def test_move_extracted_items(query_builder: QueryBuilder) -> None:
+    query = query_builder.move_extracted_items()
+    assert (
+        query.render()
+        == """\
+MATCH (keeper:MergedPerson|MergedVariable|MergedDistribution {identifier: $keeper_identifier})
+MATCH (extracted:ExtractedPerson|ExtractedVariable|ExtractedDistribution)-[old:stableTargetId]->(:MergedPerson|MergedVariable|MergedDistribution {identifier: $goner_identifier})
+
+MERGE (extracted)-[:stableTargetId {position: 0}]->(keeper)
+DELETE old
+
+RETURN
+    collect({
+        identifier: extracted.identifier,
+        hadPrimarySource: [(extracted)-[:hadPrimarySource]->(primary_source) | primary_source.identifier][0],
+        identifierInPrimarySource: extracted.identifierInPrimarySource,
+        stableTargetId: keeper.identifier
+    }) AS moved_identities;"""
+    )
+
+
+def test_check_merge_postconditions(query_builder: QueryBuilder) -> None:
+    query = query_builder.check_merge_postconditions()
+    assert (
+        query.render()
+        == """\
+OPTIONAL MATCH (goner:MergedPerson|MergedVariable|MergedDistribution {identifier: $goner_identifier})
+RETURN
+   CASE WHEN goner IS NOT NULL THEN
+      NOT EXISTS {
+         MATCH (source:ExtractedPerson|ExtractedVariable|ExtractedDistribution|AdditivePerson|AdditiveVariable|AdditiveDistribution)-[]->(goner)
+         WHERE NOT (
+            source:AdditivePerson|AdditiveVariable|AdditiveDistribution AND EXISTS { (source)-[:stableTargetId]->(goner) }
+         )
+      }
+   END AS no_dangling_references;"""
     )
 
 

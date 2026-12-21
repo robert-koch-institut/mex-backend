@@ -7,9 +7,17 @@ from unittest.mock import MagicMock, Mock, call
 
 import pytest
 from neo4j import WRITE_ACCESS
-from neo4j.exceptions import AuthError, ServiceUnavailable
+from neo4j.exceptions import (
+    AuthError,
+    ClientError,
+    Neo4jError,
+    ServiceUnavailable,
+    TransientError,
+)
 from pytest import FixtureRequest, MonkeyPatch
+from valkey.exceptions import ValkeyError
 
+from mex.backend.cache import get_cache_connector
 from mex.backend.graph import connector as connector_module
 from mex.backend.graph.connector import GraphConnector, get_graph_status
 from mex.backend.graph.constants import NO_REFERENCE_SENTINEL
@@ -17,10 +25,14 @@ from mex.backend.graph.exceptions import (
     IncompatibleVersionError,
     IngestionError,
     MergingError,
+    SupersededItemError,
 )
 from mex.backend.graph.models import IngestParams, RawReferenceFilter
 from mex.backend.graph.query import Query
+from mex.backend.identity.helpers import get_identity_cache_key
+from mex.backend.identity.provider import GraphIdentityProvider
 from mex.backend.models import ReferenceFilter
+from mex.backend.rules.transform import transform_raw_rule_set_to_rule_set_response
 from mex.backend.settings import BackendSettings
 from mex.backend.types import MergedType, ReferenceFieldName
 from mex.common.exceptions import MExError
@@ -29,16 +41,22 @@ from mex.common.models import (
     EXTRACTED_MODEL_CLASSES_BY_NAME,
     MERGED_MODEL_CLASSES_BY_NAME,
     MEX_EDITOR_PRIMARY_SOURCE_STABLE_TARGET_ID,
+    AdditiveOrganization,
     AdditiveOrganizationalUnit,
     AnyExtractedModel,
+    AnyMergedModel,
     ExtractedOrganization,
     ExtractedOrganizationalUnit,
     OrganizationalUnitRuleSetResponse,
+    OrganizationRuleSetResponse,
+    PreventiveOrganization,
     VersionStatus,
 )
 from mex.common.types import (
     Identifier,
     MergedOrganizationalUnitIdentifier,
+    MergedOrganizationIdentifier,
+    MergedPrimarySourceIdentifier,
     Text,
     TextLanguage,
     Validation,
@@ -49,6 +67,7 @@ if TYPE_CHECKING:
     from neo4j import Transaction
 
     from mex.backend.settings import BackendSettings
+    from mex.common.identity import Identity
 
 
 @pytest.fixture
@@ -58,7 +77,7 @@ def mocked_query_class(monkeypatch: MonkeyPatch) -> None:
 
 @pytest.mark.usefixtures("mocked_query_class")
 def test_check_connectivity_and_authentication(mocked_graph: MockedGraph) -> None:
-    mocked_graph.return_value = [{"version": "2026.07.1"}]
+    mocked_graph.return_value = [{"version": "2026.11.0"}]
     graph = GraphConnector.get()
     graph._check_connectivity_and_authentication()
 
@@ -77,11 +96,11 @@ def test_check_connectivity_and_authentication_error(mocked_graph: MockedGraph) 
 def test_check_connectivity_and_authentication_incompatible_version(
     mocked_graph: MockedGraph,
 ) -> None:
-    mocked_graph.return_value = [{"version": "2025.5.0"}]
+    mocked_graph.return_value = [{"version": "2026.10.2"}]
     graph = GraphConnector.get()
     with pytest.raises(
         IncompatibleVersionError,
-        match=re.escape("requires 2025.6.0 or newer, but connected to 2025.5.0"),
+        match=re.escape("requires 2026.11.0 or newer, but connected to 2026.10.2"),
     ):
         graph._check_connectivity_and_authentication()
 
@@ -229,6 +248,7 @@ def test_seed_indices_excludes_preview_models(
 @pytest.mark.usefixtures("mocked_query_class")
 def test_mocked_graph_seed_data(mocked_graph: MockedGraph) -> None:
     mocked_graph.side_effect = [
+        [{"superseded": []}],
         [
             {
                 "identifier": "00000000000001",
@@ -256,6 +276,7 @@ def test_mocked_graph_seed_data(mocked_graph: MockedGraph) -> None:
                 },
             }
         ],
+        [{"superseded": []}],
         [
             {
                 "identifier": "00000000000003",
@@ -288,6 +309,10 @@ def test_mocked_graph_seed_data(mocked_graph: MockedGraph) -> None:
     graph._seed_data()
 
     assert mocked_graph.call_args_list[0] == call(
+        call("fetch_superseded_items"),
+        {"identifiers": ["00000000000000", "00000000000000"]},
+    )
+    assert mocked_graph.call_args_list[1] == call(
         call(
             "merge_item",
             params=IngestParams(
@@ -2161,22 +2186,181 @@ def test_mocked_graph_ingests_rule_set(
     organizational_unit_rule_set_ingest_result: list[list[dict[str, Any]]],
     organizational_unit_rule_set_ingest_call_expectation: list[Any],
 ) -> None:
-    mocked_graph.side_effect = organizational_unit_rule_set_ingest_result
+    mocked_graph.side_effect = [
+        [{"superseded": []}],
+        *organizational_unit_rule_set_ingest_result,
+    ]
 
     graph = GraphConnector.get()
-    deque(graph.ingest_items([dummy_data["unit_2_rule_set"]]))
+    rule_set = dummy_data["unit_2_rule_set"]
+    deque(graph.ingest_items([rule_set]))
 
-    assert (
-        mocked_graph.call_args_list
-        == organizational_unit_rule_set_ingest_call_expectation
+    assert mocked_graph.call_args_list == [
+        call(
+            call("fetch_superseded_items"),
+            {
+                "identifiers": [
+                    str(rule_set.stableTargetId),
+                    str(rule_set.additive.parentUnit),
+                ]
+            },
+        ),
+        *organizational_unit_rule_set_ingest_call_expectation,
+    ]
+
+
+def test_mocked_graph_ingest_rejects_superseded_by(
+    mocked_graph: MockedGraph,
+) -> None:
+    rule_set = OrganizationRuleSetResponse(
+        stableTargetId=MergedOrganizationIdentifier("goneritem00000"),
+        additive=AdditiveOrganization(
+            supersededBy=MergedOrganizationIdentifier("keeperitem0000")
+        ),
     )
+    graph = GraphConnector.get()
+
+    with pytest.raises(
+        SupersededItemError, match="supersededBy can only be set by merging items"
+    ):
+        deque(graph.ingest_items([rule_set]))
+
+    # nothing was written, not even the check for superseded items ran
+    assert mocked_graph.call_args_list == []
+
+
+@pytest.mark.usefixtures("mocked_query_class")
+def test_mocked_graph_ingest_rejects_superseded_target(
+    mocked_graph: MockedGraph,
+) -> None:
+    mocked_graph.side_effect = [
+        [
+            {
+                "superseded": [
+                    {"identifier": "goneritem00000", "supersededBy": "keeperitem0000"}
+                ]
+            }
+        ],
+    ]
+    rule_set = OrganizationRuleSetResponse(
+        stableTargetId=MergedOrganizationIdentifier("goneritem00000"),
+    )
+    graph = GraphConnector.get()
+
+    with pytest.raises(
+        SupersededItemError,
+        match=re.escape(
+            "OrganizationRuleSetResponse(stableTargetId='goneritem00000', ...) cannot be "
+            "edited, because it was merged into keeperitem0000, edit that item instead"
+        ),
+    ) as raised:
+        deque(graph.ingest_items([rule_set]))
+    assert not raised.value.is_retryable()
+
+    # only the check ran, nothing was ingested
+    assert mocked_graph.call_args_list == [
+        call(call("fetch_superseded_items"), {"identifiers": ["goneritem00000"]})
+    ]
+
+
+@pytest.mark.usefixtures("mocked_query_class")
+def test_mocked_graph_ingest_forgets_stale_identity_of_superseded_target(
+    mocked_graph: MockedGraph,
+) -> None:
+    unit = ExtractedOrganizationalUnit(
+        identifierInPrimarySource="unit",
+        hadPrimarySource=MergedPrimarySourceIdentifier("primarysource0"),
+        name=[Text(value="Unit")],
+    )
+    stale_target_id = str(unit.stableTargetId)
+    cache = get_cache_connector()
+    cache_key = get_identity_cache_key("primarysource0", "unit")
+    cache.set_value(cache_key, unit)
+    mocked_graph.side_effect = [
+        [
+            {
+                "superseded": [
+                    {"identifier": stale_target_id, "supersededBy": "keeperitem0000"}
+                ]
+            }
+        ],
+    ]
+    graph = GraphConnector.get()
+
+    with pytest.raises(
+        SupersededItemError,
+        match=re.escape(
+            f"ExtractedOrganizationalUnit(stableTargetId='{stale_target_id}', ...) "
+            "has a stale identity, because it was merged into keeperitem0000, the "
+            "identity was reset, so assigning it again resolves to that item"
+        ),
+    ) as raised:
+        deque(graph.ingest_items([unit]))
+    assert raised.value.is_retryable()
+
+    # the stale entry was deleted, so the next lookup goes to the identity source
+    assert cache.get_value(cache_key) is None
+
+
+@pytest.mark.usefixtures("mocked_query_class")
+def test_mocked_graph_ingest_rejects_superseded_references(
+    mocked_graph: MockedGraph,
+) -> None:
+    mocked_graph.side_effect = [
+        [
+            {
+                "superseded": [
+                    {"identifier": "goneritem00002", "supersededBy": "keeperitem0000"},
+                    {"identifier": "goneritem00001", "supersededBy": "keeperitem0000"},
+                ]
+            }
+        ],
+    ]
+    unit = ExtractedOrganizationalUnit(
+        identifierInPrimarySource="unit",
+        hadPrimarySource=MergedPrimarySourceIdentifier("primarysource0"),
+        name=[Text(value="Unit")],
+        parentUnit=MergedOrganizationalUnitIdentifier("goneritem00001"),
+        unitOf=[
+            MergedOrganizationIdentifier("goneritem00002"),
+            MergedOrganizationIdentifier("otheritem00000"),
+        ],
+    )
+    graph = GraphConnector.get()
+
+    with pytest.raises(
+        SupersededItemError,
+        match=re.escape(
+            "goneritem00001 cannot be referenced, because it was merged into keeperitem0000, "
+            "reference that item instead. "
+            "goneritem00002 cannot be referenced, because it was merged into keeperitem0000, "
+            "reference that item instead"
+        ),
+    ) as raised:
+        deque(graph.ingest_items([unit]))
+    assert not raised.value.is_retryable()
+
+    assert mocked_graph.call_args_list == [
+        call(
+            call("fetch_superseded_items"),
+            {
+                "identifiers": [
+                    str(unit.stableTargetId),
+                    "primarysource0",
+                    "goneritem00001",
+                    "goneritem00002",
+                    "otheritem00000",
+                ]
+            },
+        )
+    ]
 
 
 def test_mocked_graph_ingests_extracted_models(
     mocked_graph: MockedGraph,
     dummy_data: DummyData,
 ) -> None:
-    mocked_graph.side_effect = [
+    ingest_results: list[list[dict[str, Any]]] = [
         [
             {
                 "identifier": dummy_data["primary_source_1"].identifier,
@@ -2525,17 +2709,29 @@ def test_mocked_graph_ingests_extracted_models(
             }
         ],
     ]
+    # every ingestion is preceded by the check for superseded merged items
+    no_superseded: list[dict[str, Any]] = [{"superseded": []}]
+    mocked_graph.side_effect = [
+        result
+        for ingest_result in ingest_results
+        for result in (no_superseded, ingest_result)
+    ]
     graph = GraphConnector.get()
     extracted_models = [
         v for v in dummy_data.values() if isinstance(v, AnyExtractedModel)
     ]
     deque(graph.ingest_items(extracted_models))
-    assert len(mocked_graph.call_args_list) == len(extracted_models)
+    assert len(mocked_graph.call_args_list) == 2 * len(extracted_models)
 
 
 @pytest.mark.integration
 def test_graph_merge_items_preconditions_pass(loaded_dummy_data: DummyData) -> None:
     graph = GraphConnector.get()
+    # `stableTargetId` is computed by the identity provider on every access, so the
+    # goner's id has to be captured before the merge re-points it at the keeper
+    extracted_identifier = str(loaded_dummy_data["organization_1"].identifier)
+    goner_identifier = str(loaded_dummy_data["organization_1"].stableTargetId)
+    keeper_identifier = str(loaded_dummy_data["organization_2"].stableTargetId)
     goner = create_merged_item(
         loaded_dummy_data["organization_1"].stableTargetId,
         [loaded_dummy_data["organization_1"]],
@@ -2549,8 +2745,485 @@ def test_graph_merge_items_preconditions_pass(loaded_dummy_data: DummyData) -> N
         Validation.STRICT,
     )
 
-    with pytest.raises(NotImplementedError):
+    graph.merge_items(goner, keeper)
+
+    # the goner's extracted item now belongs to the keeper instead of the goner
+    stable_target_id_edges = {
+        (edge["start"], edge["end"])
+        for edge in get_graph()
+        if edge.get("label") == "stableTargetId"
+    }
+    assert (extracted_identifier, keeper_identifier) in stable_target_id_edges
+    assert (extracted_identifier, goner_identifier) not in stable_target_id_edges
+
+    # the goner's rule set carries nothing but the reference to the keeper
+    rule_set = graph.fetch_rule_set_response(goner_identifier).one()
+    assert rule_set["additive"]["supersededBy"] == [keeper_identifier]
+
+
+@pytest.mark.integration
+def test_graph_merge_items_relinks_references_and_migrates_rules(
+    loaded_dummy_data: DummyData,
+) -> None:
+    graph = GraphConnector.get()
+    goner_id = loaded_dummy_data["organization_1"].stableTargetId
+    keeper_id = loaded_dummy_data["organization_2"].stableTargetId
+    primary_source_id = loaded_dummy_data["primary_source_1"].stableTargetId
+    unit_1_id = loaded_dummy_data["unit_1"].stableTargetId
+    deque(
+        graph.ingest_items(
+            [
+                OrganizationRuleSetResponse(
+                    additive=AdditiveOrganization(
+                        alternativeName=[Text(value="Goner Alias")]
+                    ),
+                    preventive=PreventiveOrganization(officialName=[primary_source_id]),
+                    stableTargetId=goner_id,
+                ),
+                OrganizationRuleSetResponse(
+                    additive=AdditiveOrganization(
+                        alternativeName=[Text(value="Keeper Alias")]
+                    ),
+                    stableTargetId=keeper_id,
+                ),
+                # a third item whose rules reference both merge participants
+                OrganizationalUnitRuleSetResponse(
+                    additive=AdditiveOrganizationalUnit(unitOf=[goner_id, keeper_id]),
+                    stableTargetId=unit_1_id,
+                ),
+            ]
+        )
+    )
+    goner, keeper = _create_merge_participants(loaded_dummy_data)
+
+    graph.merge_items(goner, keeper)
+
+    # extracted items of other merged items now reference the keeper
+    extracted_units = graph.fetch_extracted_items(
+        query_string=None,
+        identifier=None,
+        entity_type=["ExtractedOrganizationalUnit"],
+        reference_filters=None,
+        skip=0,
+        limit=10,
+    ).one()["items"]
+    assert [unit["unitOf"] for unit in extracted_units] == [
+        [str(keeper_id)],
+        [str(keeper_id)],
+    ]
+
+    # rules of other merged items are redirected and de-duplicated
+    unit_rule_set = cast(
+        "OrganizationalUnitRuleSetResponse",
+        transform_raw_rule_set_to_rule_set_response(
+            graph.fetch_rule_set_response(str(unit_1_id)).one()
+        ),
+    )
+    assert unit_rule_set.additive.unitOf == [keeper_id]
+
+    # the goner's rule values were appended to the keeper's rule set, and the
+    # preventive value survives because its primary source now feeds the keeper
+    keeper_rule_set = cast(
+        "OrganizationRuleSetResponse",
+        transform_raw_rule_set_to_rule_set_response(
+            graph.fetch_rule_set_response(str(keeper_id)).one()
+        ),
+    )
+    assert [text.value for text in keeper_rule_set.additive.alternativeName] == [
+        "Keeper Alias",
+        "Goner Alias",
+    ]
+    assert keeper_rule_set.preventive.officialName == [primary_source_id]
+
+
+@pytest.mark.integration
+def test_graph_fetch_items_referencing_paginates(
+    loaded_dummy_data: DummyData,
+) -> None:
+    graph = GraphConnector.get()
+    goner, _ = _create_merge_participants(loaded_dummy_data)
+
+    with graph.driver.session() as session, session.begin_transaction() as tx:
+        items = graph._fetch_items_referencing_tx(tx, goner, page_size=1)
+
+    # both units reference organization_1, so a page size of one needs two pages
+    assert sorted(str(item["identifier"]) for item in items) == sorted(
+        [
+            str(loaded_dummy_data["unit_1"].stableTargetId),
+            str(loaded_dummy_data["unit_2"].stableTargetId),
+        ]
+    )
+
+
+def _create_merge_participants(
+    dummy_data: DummyData,
+) -> tuple[AnyMergedModel, AnyMergedModel]:
+    """Return organization_1 as goner and organization_2 as keeper."""
+    return tuple(  # type: ignore[return-value]
+        create_merged_item(
+            dummy_data[name].stableTargetId,
+            [dummy_data[name]],
+            None,
+            Validation.STRICT,
+        )
+        for name in ("organization_1", "organization_2")
+    )
+
+
+def _sabotage_relinking(*_: Any, **__: Any) -> None:  # noqa: ANN401
+    """Stand in for a relinking step that misses every reference to the goner."""
+
+
+def _sabotage_tombstone(
+    goner: AnyMergedModel, keeper: AnyMergedModel
+) -> OrganizationRuleSetResponse:
+    """Stand in for a tombstone that still carries a value of its own."""
+    return OrganizationRuleSetResponse(
+        additive=AdditiveOrganization(
+            officialName=[Text(value="Leftover")],
+            supersededBy=MergedOrganizationIdentifier(keeper.identifier),
+        ),
+        stableTargetId=MergedOrganizationIdentifier(goner.identifier),
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("target", "sabotage", "expected"),
+    [
+        (
+            "GraphConnector._relink_referencing_items_tx",
+            _sabotage_relinking,
+            "Merging postcondition check failed. Violated: no_dangling_references",
+        ),
+        (
+            "build_tombstone_rule_set",
+            _sabotage_tombstone,
+            "Merging postcondition check failed. Invalid tombstone for MergedItem",
+        ),
+    ],
+    ids=["dangling-references", "leftover-values"],
+)
+def test_graph_merge_items_rolls_back_unclean_tombstone(
+    monkeypatch: MonkeyPatch,
+    loaded_dummy_data: DummyData,
+    target: str,
+    sabotage: Any,  # noqa: ANN401
+    expected: str,
+) -> None:
+    graph = GraphConnector.get()
+    goner, keeper = _create_merge_participants(loaded_dummy_data)
+    graph_before = get_graph()
+    owner, _, attribute = target.rpartition(".")
+    monkeypatch.setattr(
+        getattr(connector_module, owner) if owner else connector_module,
+        attribute,
+        sabotage,
+    )
+
+    with pytest.raises(MergingError, match=re.escape(expected)):
         graph.merge_items(goner, keeper)
+
+    # the whole merge was rolled back, the goner is not superseded
+    assert get_graph() == graph_before
+
+
+@pytest.mark.integration
+def test_graph_merge_items_resets_identity_cache(
+    loaded_dummy_data: DummyData,
+) -> None:
+    graph = GraphConnector.get()
+    cache = get_cache_connector()
+    provider = GraphIdentityProvider.get()
+
+    goner_extracted = loaded_dummy_data["organization_1"]
+    keeper_extracted = loaded_dummy_data["organization_2"]
+
+    # warm the cache with the goner's stable target id
+    identity = provider.assign(
+        goner_extracted.hadPrimarySource,
+        goner_extracted.identifierInPrimarySource,
+    )
+    assert identity.stableTargetId == goner_extracted.stableTargetId
+    cache_key = get_identity_cache_key(
+        goner_extracted.hadPrimarySource,
+        goner_extracted.identifierInPrimarySource,
+    )
+    assert cache.get_value(cache_key) is not None
+
+    goner = create_merged_item(
+        goner_extracted.stableTargetId, [goner_extracted], None, Validation.STRICT
+    )
+    keeper = create_merged_item(
+        keeper_extracted.stableTargetId, [keeper_extracted], None, Validation.STRICT
+    )
+    graph.merge_items(goner, keeper)
+
+    assert cache.get_value(cache_key) is None
+    # the next lookup resolves to the keeper, so extractors stop resurrecting the goner
+    assert (
+        provider.assign(
+            goner_extracted.hadPrimarySource,
+            goner_extracted.identifierInPrimarySource,
+        ).stableTargetId
+        == keeper_extracted.stableTargetId
+    )
+
+
+@pytest.mark.integration
+def test_graph_ingest_heals_stale_identity_after_merge(
+    loaded_dummy_data: DummyData,
+) -> None:
+    graph = GraphConnector.get()
+    cache = get_cache_connector()
+    goner_extracted = loaded_dummy_data["organization_1"]
+    keeper_extracted = loaded_dummy_data["organization_2"]
+    stale_identity = GraphIdentityProvider.get().assign(
+        goner_extracted.hadPrimarySource,
+        goner_extracted.identifierInPrimarySource,
+    )
+    goner_id = goner_extracted.stableTargetId
+    keeper_id = keeper_extracted.stableTargetId
+    goner = create_merged_item(goner_id, [goner_extracted], None, Validation.STRICT)
+    keeper = create_merged_item(keeper_id, [keeper_extracted], None, Validation.STRICT)
+    graph.merge_items(goner, keeper)
+
+    # simulate a lookup that re-cached the goner after the merge reset the cache
+    cache_key = get_identity_cache_key(
+        goner_extracted.hadPrimarySource,
+        goner_extracted.identifierInPrimarySource,
+    )
+    cache.set_value(cache_key, stale_identity)
+    assert goner_extracted.stableTargetId == goner_id
+
+    # the first attempt is rejected and deletes the stale entry
+    with pytest.raises(SupersededItemError, match="has a stale identity") as raised:
+        deque(graph.ingest_items([goner_extracted]))
+    assert raised.value.is_retryable()
+    assert cache.get_value(cache_key) is None
+
+    # `stableTargetId` is computed on every access, so assigning it again lands on the keeper
+    assert goner_extracted.stableTargetId == keeper_id
+    deque(graph.ingest_items([goner_extracted]))
+
+
+@pytest.mark.integration
+def test_graph_merge_items_survives_failing_identity_cache_reset(
+    loaded_dummy_data: DummyData,
+    monkeypatch: MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    def failing_reset(_: list[Any]) -> None:
+        msg = "valkey is unreachable"
+        raise ValkeyError(msg)
+
+    monkeypatch.setattr(connector_module, "reset_identity_cache", failing_reset)
+    graph = GraphConnector.get()
+    goner_extracted = loaded_dummy_data["organization_1"]
+    keeper_extracted = loaded_dummy_data["organization_2"]
+    goner_id = goner_extracted.stableTargetId
+    keeper_id = keeper_extracted.stableTargetId
+    goner = create_merged_item(goner_id, [goner_extracted], None, Validation.STRICT)
+    keeper = create_merged_item(keeper_id, [keeper_extracted], None, Validation.STRICT)
+
+    # the committed merge is not reported as failed
+    graph.merge_items(goner, keeper)
+
+    assert "could not reset identity cache" in caplog.text
+    rule_set = transform_raw_rule_set_to_rule_set_response(
+        graph.fetch_rule_set_response(str(goner_id)).one()
+    )
+    assert rule_set.additive.supersededBy == keeper_id
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("max_referencing_items", "expected_failed"),
+    [
+        pytest.param(
+            1,
+            "Merging precondition check failed. "
+            "Violated: goner_referencing_items_within_limit",
+            id="too many referencing items",
+        ),
+        pytest.param(2, None, id="referencing items within limit"),
+    ],
+)
+def test_graph_merge_items_limits_referencing_items(
+    loaded_dummy_data: DummyData,
+    monkeypatch: MonkeyPatch,
+    settings: BackendSettings,
+    max_referencing_items: int,
+    expected_failed: str | None,
+) -> None:
+    # organization_1 is referenced by unit_1 and unit_2
+    monkeypatch.setattr(settings, "merge_max_referencing_items", max_referencing_items)
+    graph = GraphConnector.get()
+    goner_id = loaded_dummy_data["organization_1"].stableTargetId
+    keeper_id = loaded_dummy_data["organization_2"].stableTargetId
+    goner = create_merged_item(
+        goner_id, [loaded_dummy_data["organization_1"]], None, Validation.STRICT
+    )
+    keeper = create_merged_item(
+        keeper_id, [loaded_dummy_data["organization_2"]], None, Validation.STRICT
+    )
+
+    if expected_failed is None:
+        graph.merge_items(goner, keeper)
+        rule_set = transform_raw_rule_set_to_rule_set_response(
+            graph.fetch_rule_set_response(str(goner_id)).one()
+        )
+        assert rule_set.additive.supersededBy == keeper_id
+        return
+
+    with pytest.raises(MergingError, match=re.escape(expected_failed)):
+        graph.merge_items(goner, keeper)
+    # nothing was merged
+    assert graph.fetch_rule_set_response(str(goner_id)).one_or_none() is None
+
+
+@pytest.mark.usefixtures("mocked_graph")
+@pytest.mark.parametrize(
+    ("error", "retryable"),
+    [
+        pytest.param(TransientError("deadlock"), True, id="transient"),
+        pytest.param(ClientError("timeout"), False, id="client"),
+    ],
+)
+def test_mocked_graph_merge_items_maps_neo4j_errors(
+    monkeypatch: MonkeyPatch,
+    error: Neo4jError,
+    retryable: bool,  # noqa: FBT001
+) -> None:
+    monkeypatch.setattr(GraphConnector, "_merge_items_tx", Mock(side_effect=error))
+    graph = GraphConnector.get()
+    goner = Mock(identifier="goneritem00000")
+    keeper = Mock(identifier="keeperitem0000")
+
+    with pytest.raises(
+        MergingError,
+        match=re.escape(
+            f"{type(error).__name__} caused by merging goneritem00000 into "
+            "keeperitem0000"
+        ),
+    ) as raised:
+        graph.merge_items(goner, keeper)
+
+    assert raised.value.is_retryable() is retryable
+
+
+@pytest.mark.integration
+def test_graph_merge_items_drops_goner_references_to_keeper(
+    loaded_dummy_data: DummyData,
+) -> None:
+    graph = GraphConnector.get()
+    keeper_extracted = loaded_dummy_data["unit_1"]
+    keeper_id = keeper_extracted.stableTargetId
+    # the goner references the keeper, but not itself
+    goner_extracted = ExtractedOrganizationalUnit(
+        hadPrimarySource=keeper_extracted.hadPrimarySource,
+        identifierInPrimarySource="ou-sub",
+        name=[Text(value="Sub Unit", language=TextLanguage.EN)],
+        parentUnit=keeper_id,
+    )
+    deque(graph.ingest_items([goner_extracted]))
+    goner_id = goner_extracted.stableTargetId
+    goner = create_merged_item(goner_id, [goner_extracted], None, Validation.STRICT)
+    keeper = create_merged_item(keeper_id, [keeper_extracted], None, Validation.STRICT)
+
+    graph.merge_items(goner, keeper)
+
+    # the moved item does not reference the keeper it belongs to now
+    with graph.driver.session() as session:
+        record = session.run(
+            "MATCH (extracted:ExtractedOrganizationalUnit {identifier: $identifier}) "
+            "RETURN "
+            "[(extracted)-[:stableTargetId]->(m) | m.identifier] AS owners, "
+            "[(extracted)-[:parentUnit]->(m) | m.identifier] AS parents",
+            identifier=str(goner_extracted.identifier),
+        ).single()
+    assert record is not None
+    assert record["owners"] == [str(keeper_id)]
+    assert record["parents"] == []
+
+
+@pytest.mark.integration
+def test_graph_merge_items_does_not_overwrite_concurrent_ingestion(
+    loaded_dummy_data: DummyData,
+    monkeypatch: MonkeyPatch,
+) -> None:
+    """A referencing item changed by a concurrent ingestion must not be overwritten.
+
+    The ingestion starts after the merge has read unit_2, but before it rewrites it.
+    The lock the merge holds on unit_2 keeps the ingestion from committing in between.
+    Merging and ingestion lock in a different order, so neo4j may resolve a deadlock
+    by aborting one of them, which is fine as long as that is reported as retryable
+    and retrying it lands the new version, instead of it being silently overwritten.
+    """
+    graph = GraphConnector.get()
+    goner_extracted = loaded_dummy_data["organization_1"]
+    keeper_extracted = loaded_dummy_data["organization_2"]
+    goner_id = goner_extracted.stableTargetId
+    keeper_id = keeper_extracted.stableTargetId
+    goner = create_merged_item(goner_id, [goner_extracted], None, Validation.STRICT)
+    keeper = create_merged_item(keeper_id, [keeper_extracted], None, Validation.STRICT)
+    unit = loaded_dummy_data["unit_2"]
+    # the new version drops its reference to the goner
+    updated_unit = ExtractedOrganizationalUnit(
+        hadPrimarySource=unit.hadPrimarySource,
+        identifierInPrimarySource=unit.identifierInPrimarySource,
+        name=[Text(value="Unit 1.6 renamed", language=TextLanguage.EN)],
+    )
+    errors: dict[str, BaseException] = {}
+
+    def ingest_updated_unit() -> None:
+        try:
+            deque(graph.ingest_items([updated_unit]))
+        except BaseException as error:  # noqa: BLE001
+            errors["ingest"] = error
+
+    ingest = threading.Thread(target=ingest_updated_unit)
+    move_extracted_items = graph._move_extracted_items_tx
+
+    def ingest_between_read_and_rewrite(
+        tx: Transaction, goner: AnyMergedModel, keeper: AnyMergedModel
+    ) -> list[Identity]:
+        if ingest.ident is None:
+            ingest.start()
+            ingest.join(timeout=1.0)
+        return move_extracted_items(tx, goner, keeper)
+
+    monkeypatch.setattr(
+        graph, "_move_extracted_items_tx", ingest_between_read_and_rewrite
+    )
+
+    try:
+        graph.merge_items(goner, keeper)
+    except MergingError as error:
+        assert error.is_retryable(), error  # noqa: PT017
+        graph.merge_items(goner, keeper)
+    ingest.join(timeout=30)
+    if ingest_error := errors.get("ingest"):
+        assert isinstance(ingest_error, IngestionError), ingest_error
+        assert ingest_error.is_retryable(), ingest_error
+        deque(graph.ingest_items([updated_unit]))
+
+    # the goner was merged and the new version of unit_2 survived
+    rule_set = transform_raw_rule_set_to_rule_set_response(
+        graph.fetch_rule_set_response(str(goner_id)).one()
+    )
+    assert rule_set.additive.supersededBy == keeper_id
+    with graph.driver.session() as session:
+        record = session.run(
+            "MATCH (extracted:ExtractedOrganizationalUnit {identifier: $identifier}) "
+            "RETURN "
+            "[(extracted)-[:name]->(text) | text.value] AS names, "
+            "[(extracted)-[:unitOf]->(m) | m.identifier] AS unit_of",
+            identifier=str(unit.identifier),
+        ).single()
+    assert record is not None
+    assert record["names"] == ["Unit 1.6 renamed"]
+    assert record["unit_of"] == []
 
 
 @pytest.mark.parametrize(
@@ -2561,7 +3234,8 @@ def test_graph_merge_items_preconditions_pass(loaded_dummy_data: DummyData) -> N
             "unit_1",
             "Merging precondition check failed. "
             "Violated: goner_exists. "
-            "Unverifiable: goner_not_superseded, not_self_merge, same_merged_type",
+            "Unverifiable: goner_not_superseded, goner_referencing_items_within_limit, "
+            "not_self_merge, same_merged_type",
             id="goner item does not exist",
         ),
         pytest.param(
@@ -2578,8 +3252,9 @@ def test_graph_merge_items_preconditions_pass(loaded_dummy_data: DummyData) -> N
             "fakeKeeper",
             "Merging precondition check failed. "
             "Violated: goner_exists, keeper_exists. "
-            "Unverifiable: goner_not_superseded, keeper_not_superseded, "
-            "merging_of_type_is_allowed, not_self_merge, same_merged_type",
+            "Unverifiable: goner_not_superseded, goner_referencing_items_within_limit, "
+            "keeper_not_superseded, merging_of_type_is_allowed, not_self_merge, "
+            "same_merged_type",
             id="nothing exists",
         ),
         pytest.param(
@@ -2599,6 +3274,12 @@ def test_graph_merge_items_preconditions_pass(loaded_dummy_data: DummyData) -> N
             "unit_1",
             "Merging precondition check failed. Violated: merging_of_type_is_allowed",
             id="entity type not allowed",
+        ),
+        pytest.param(
+            "primary_source_1",
+            "primary_source_2",
+            "Merging precondition check failed. Violated: merging_of_type_is_allowed",
+            id="primary sources are not mergeable by default",
         ),
     ],
 )
@@ -2639,19 +3320,25 @@ def _supersede(
     stable_target_id: Identifier,
     superseded_by: Identifier,
 ) -> None:
-    """Turn the given merged item into a tombstone pointing at the other item."""
-    deque(
-        graph.ingest_items(
-            [
-                OrganizationalUnitRuleSetResponse(
-                    additive=AdditiveOrganizationalUnit(
-                        supersededBy=MergedOrganizationalUnitIdentifier(superseded_by),
-                    ),
-                    stableTargetId=MergedOrganizationalUnitIdentifier(stable_target_id),
-                )
-            ]
+    """Turn the given merged item into a tombstone pointing at the other item.
+
+    Ingesting `supersededBy` is reserved for merging, so this writes the tombstone
+    with the same unguarded ingestion the merging operation uses.
+    """
+    with (
+        graph.driver.session(default_access_mode=WRITE_ACCESS) as session,
+        session.begin_transaction() as tx,
+    ):
+        graph._run_ingest_in_transaction(
+            tx,
+            OrganizationalUnitRuleSetResponse(
+                additive=AdditiveOrganizationalUnit(
+                    supersededBy=MergedOrganizationalUnitIdentifier(superseded_by),
+                ),
+                stableTargetId=MergedOrganizationalUnitIdentifier(stable_target_id),
+            ),
         )
-    )
+        tx.commit()
 
 
 @pytest.mark.integration
@@ -2699,7 +3386,7 @@ def test_graph_merge_items_keeper_already_superseded(
 
 
 def _write_tombstone(tx: Transaction, goner: Identifier, keeper: Identifier) -> None:
-    """Stand in for the tombstone write of the not-yet-implemented merge."""
+    """Stand in for the tombstone write of the merge."""
     tx.run(
         "MATCH (goner:MergedOrganizationalUnit {identifier: $goner})"
         "<-[:stableTargetId]-(rule:AdditiveOrganizationalUnit) "
@@ -2811,15 +3498,21 @@ def test_mocked_graph_delete_item(mocked_graph: MockedGraph) -> None:
         "deleted_rule_count": 1,
         "deleted_nested_count": 3,
     }
-    mocked_graph.return_value = [deletion_summary]
+    mocked_graph.side_effect = [[{"superseded": []}], [deletion_summary]]
     graph = GraphConnector.get()
     result = graph.delete_item(Identifier.generate(99))
 
-    assert mocked_graph.call_args_list[-1] == call(
-        call("delete_merged_item"),
-        {"identifier": str(Identifier.generate(99))},
-        timeout=None,
-    )
+    # the superseded check runs in the same transaction, before the deletion
+    assert mocked_graph.call_args_list == [
+        call(
+            call("fetch_superseded_items"),
+            {"identifiers": [str(Identifier.generate(99))]},
+        ),
+        call(
+            call("delete_merged_item"),
+            {"identifier": str(Identifier.generate(99))},
+        ),
+    ]
 
     assert result.one() == deletion_summary
 
@@ -2832,17 +3525,73 @@ def test_mocked_graph_delete_rule_set(mocked_graph: MockedGraph) -> None:
         "deleted_rule_count": 2,
         "deleted_nested_count": 5,
     }
-    mocked_graph.return_value = [deletion_summary]
+    mocked_graph.side_effect = [[{"superseded": []}], [deletion_summary]]
     graph = GraphConnector.get()
     result = graph.delete_rule_set(Identifier.generate(99))
 
-    assert mocked_graph.call_args_list[-1] == call(
-        call("delete_rule_set"),
-        {"stable_target_id": str(Identifier.generate(99))},
-        timeout=None,
-    )
+    # the superseded check runs in the same transaction, before the deletion
+    assert mocked_graph.call_args_list == [
+        call(
+            call("fetch_superseded_items"),
+            {"identifiers": [str(Identifier.generate(99))]},
+        ),
+        call(
+            call("delete_rule_set"),
+            {"stable_target_id": str(Identifier.generate(99))},
+        ),
+    ]
 
     assert result.one() == deletion_summary
+
+
+@pytest.mark.parametrize("method", ["delete_item", "delete_rule_set"])
+@pytest.mark.usefixtures("mocked_query_class")
+def test_mocked_graph_delete_rejects_superseded_item(
+    mocked_graph: MockedGraph, method: str
+) -> None:
+    mocked_graph.side_effect = [
+        [
+            {
+                "superseded": [
+                    {"identifier": "goneritem00000", "supersededBy": "keeperitem0000"}
+                ]
+            }
+        ],
+    ]
+    graph = GraphConnector.get()
+
+    with pytest.raises(
+        SupersededItemError,
+        match=re.escape(
+            "goneritem00000 was merged into keeperitem0000, edit that item instead"
+        ),
+    ):
+        getattr(graph, method)("goneritem00000")
+
+    # only the check ran, nothing was deleted
+    assert mocked_graph.call_args_list == [
+        call(call("fetch_superseded_items"), {"identifiers": ["goneritem00000"]})
+    ]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("method", ["delete_item", "delete_rule_set"])
+def test_graph_delete_rejects_superseded_item(
+    loaded_dummy_data: DummyData, method: str
+) -> None:
+    goner_id = loaded_dummy_data["unit_1"].stableTargetId
+    keeper_id = loaded_dummy_data["unit_2"].stableTargetId
+    graph = GraphConnector.get()
+    _supersede(graph, goner_id, keeper_id)
+
+    with pytest.raises(SupersededItemError, match=f"was merged into {keeper_id}"):
+        getattr(graph, method)(str(goner_id))
+
+    # the tombstone was left intact
+    rule_set = transform_raw_rule_set_to_rule_set_response(
+        graph.fetch_rule_set_response(str(goner_id)).one()
+    )
+    assert rule_set.additive.supersededBy == keeper_id
 
 
 @pytest.mark.integration
