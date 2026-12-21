@@ -34,17 +34,12 @@ class GraphError(BackendError):
         retryable: bool = False,
     ) -> None:
         """Construct a new ingestion failure with underlying details."""
-        super().__init__(*args)
+        super().__init__(*args, retryable=retryable)
         self._errors = list(errors)
-        self._retryable = retryable
 
     def errors(self) -> list[ErrorDetails]:
         """Details about underlying errors."""
         return self._errors
-
-    def is_retryable(self) -> bool:
-        """Whether the error is retryable."""
-        return self._retryable
 
 
 class IngestionError(GraphError):

@@ -23,6 +23,15 @@ class DetailedError(Protocol):
 class BackendError(MExError):
     """Base backend error that offer details on underlying pydantic errors."""
 
+    def __init__(
+        self,
+        *args: Any,  # noqa: ANN401
+        retryable: bool = False,
+    ) -> None:
+        """Construct a new backend error that may be marked as retryable."""
+        super().__init__(*args)
+        self._retryable = retryable
+
     def errors(self) -> list[ErrorDetails]:
         """Details about underlying pydantic errors."""
         if isinstance(self.__cause__, SchemaError | ValidationError):
@@ -31,7 +40,7 @@ class BackendError(MExError):
 
     def is_retryable(self) -> bool:
         """Whether the error is retryable."""
-        return False
+        return self._retryable
 
 
 class DebuggingScope(BaseModel, extra="ignore"):

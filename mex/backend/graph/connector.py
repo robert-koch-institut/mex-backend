@@ -642,7 +642,8 @@ class GraphConnector(BaseConnector):
 
         Raises:
             SupersededItemError: When the model sets `supersededBy`, belongs to a
-                superseded merged item or references one
+                superseded merged item or references one. Retryable, when the
+                only problem was a stale identity that has been reset
         """
         if (
             isinstance(model, AnyRuleSetResponse)
@@ -672,6 +673,7 @@ class GraphConnector(BaseConnector):
         if not superseded:
             return
         errors = []
+        has_stale_identity = False
         if keeper := superseded.pop(target_id, None):
             if isinstance(model, AnyRuleSetResponse):
                 errors.append(
@@ -683,6 +685,7 @@ class GraphConnector(BaseConnector):
                 forget_cached_identity(
                     model.hadPrimarySource, model.identifierInPrimarySource
                 )
+                has_stale_identity = True
                 errors.append(
                     f"{model.entityType}(stableTargetId='{target_id}', ...) has a "
                     f"stale identity, because it was merged into {keeper}, the "
@@ -693,7 +696,11 @@ class GraphConnector(BaseConnector):
             f"{keeper}, reference that item instead"
             for identifier, keeper in sorted(superseded.items())
         )
-        raise SupersededItemError(". ".join(errors))
+        # sending the model again resolves its reset identity to the keeper, but
+        # references to superseded items would still be rejected
+        raise SupersededItemError(
+            ". ".join(errors), retryable=has_stale_identity and not superseded
+        )
 
     def _run_ingest_in_transaction(
         self,

@@ -2253,8 +2253,9 @@ def test_mocked_graph_ingest_rejects_superseded_target(
             "OrganizationRuleSetResponse(stableTargetId='goneritem00000', ...) cannot be "
             "edited, because it was merged into keeperitem0000, edit that item instead"
         ),
-    ):
+    ) as raised:
         deque(graph.ingest_items([rule_set]))
+    assert not raised.value.is_retryable()
 
     # only the check ran, nothing was ingested
     assert mocked_graph.call_args_list == [
@@ -2293,8 +2294,9 @@ def test_mocked_graph_ingest_forgets_stale_identity_of_superseded_target(
             "has a stale identity, because it was merged into keeperitem0000, the "
             "identity was reset, so assigning it again resolves to that item"
         ),
-    ):
+    ) as raised:
         deque(graph.ingest_items([unit]))
+    assert raised.value.is_retryable()
 
     # the stale entry was deleted, so the next lookup goes to the identity source
     assert cache.get_value(cache_key) is None
@@ -2334,8 +2336,9 @@ def test_mocked_graph_ingest_rejects_superseded_references(
             "goneritem00002 cannot be referenced, because it was merged into keeperitem0000, "
             "reference that item instead"
         ),
-    ):
+    ) as raised:
         deque(graph.ingest_items([unit]))
+    assert not raised.value.is_retryable()
 
     assert mocked_graph.call_args_list == [
         call(
@@ -2994,8 +2997,9 @@ def test_graph_ingest_heals_stale_identity_after_merge(
     assert goner_extracted.stableTargetId == goner_id
 
     # the first attempt is rejected and deletes the stale entry
-    with pytest.raises(SupersededItemError, match="has a stale identity"):
+    with pytest.raises(SupersededItemError, match="has a stale identity") as raised:
         deque(graph.ingest_items([goner_extracted]))
+    assert raised.value.is_retryable()
     assert cache.get_value(cache_key) is None
 
     # `stableTargetId` is computed on every access, so assigning it again lands on the keeper
