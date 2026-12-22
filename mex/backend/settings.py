@@ -1,3 +1,4 @@
+import warnings
 from typing import Self
 
 from pydantic import Field, SecretStr, model_validator
@@ -126,6 +127,53 @@ class BackendSettings(BaseSettings):
         description="Fully qualified URL of a valkey cache server.",
         validation_alias="MEX_BACKEND_VALKEY_URL",
     )
+    backend_ldap_url: SecretStr = Field(
+        SecretStr("ldap://user:pw@ldap:636"),
+        description="LDAP server for person queries with authentication credentials. "
+        "Must follow format `ldap://user:pw@host:port`, where "
+        "`user` is the username, and "
+        "`pw` is the password for authenticating against ldap, "
+        "`host` is the url of the ldap server, and "
+        "`port` is the port of the ldap server. "
+        "Replaces the deprecated `MEX_LDAP_URL`, which is still read as a fallback.",
+        validation_alias="MEX_BACKEND_LDAP_URL",
+    )
+    backend_ldap_search_base: str = Field(
+        "dc=ldapmock,dc=local",
+        description="Search base for the ldap connector. Replaces the deprecated "
+        "`MEX_LDAP_SEARCH_BASE`, which is still read as a fallback.",
+        validation_alias="MEX_BACKEND_LDAP_SEARCH_BASE",
+    )
+
+    @model_validator(mode="after")
+    def fall_back_to_deprecated_ldap_settings(self) -> Self:
+        """Fall back to the LDAP settings inherited from mex-common, with a warning.
+
+        Rationale: The LDAP settings moved from mex-common's `MEX_LDAP_*` to
+        mex-backend's own `MEX_BACKEND_LDAP_*`, so that mex-backend owns its LDAP
+        configuration. Deployments configured with the old names keep working: when
+        only an old name is set, its value is used. The warning is a `FutureWarning`,
+        because it is meant for operators and Python shows it by default.
+        """
+        for new_name, old_name in (
+            ("backend_ldap_url", "ldap_url"),
+            ("backend_ldap_search_base", "ldap_search_base"),
+        ):
+            if old_name not in self.model_fields_set:
+                continue
+            new_env = self.get_env_name(new_name)
+            old_env = self.get_env_name(old_name)
+            if new_name in self.model_fields_set:
+                msg = (
+                    f"{old_env} is deprecated for mex-backend and ignored, "
+                    f"because {new_env} is set"
+                )
+            else:
+                msg = f"{old_env} is deprecated for mex-backend, use {new_env} instead"
+                # bypass `validate_assignment`, which would re-run this validator
+                object.__setattr__(self, new_name, getattr(self, old_name))
+            warnings.warn(msg, FutureWarning, stacklevel=2)
+        return self
 
     @model_validator(mode="after")
     def assert_cache_connector_is_shared_when_parallelized(self) -> Self:

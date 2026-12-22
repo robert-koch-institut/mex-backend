@@ -9,15 +9,41 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
+- settings `MEX_BACKEND_LDAP_URL` and `MEX_BACKEND_LDAP_SEARCH_BASE` configure the
+  LDAP connection of mex-backend's own `LDAPConnector` and of the LDAP login
+
 ### Changes
 
 - pin mex-model at 5.2
+- copy `LDAPConnector` from `mex-common` (`mex.common.ldap.connector`) into this repo
+  (`mex.backend.ldap.connector`), along with the `ldap3` dependency, so the later
+  `ldap3` -> `python-ldap` swap only ever touches `mex-backend`. All routes using the
+  connector (`GET /ldap`, `POST /ldap/_search`, `/merged-person-from-login`) now
+  import it from its new location. `mex-common`'s original is deprecated, not
+  removed, until `mex-extractors` migrates off it.
+- copy the LDAP models (`mex.backend.ldap.models`) and the LDAP -> Extracted
+  transforms the routes use (`mex.backend.ldap.transform`) from `mex-common` into this
+  repo. Nothing in `mex-backend` imports `mex.common.ldap` any more.
+- `mex.backend.ldap.connector.LDAPConnector` returns an empty page with the correct
+  `total` when the offset is at or past the last result, instead of raising a
+  `ValueError`. This replaces the route-level workaround behind `GET /ldap` and
+  `POST /ldap/_search`; their responses are unchanged.
 
 ### Deprecated
+
+- `MEX_LDAP_URL` and `MEX_LDAP_SEARCH_BASE` (inherited from mex-common) are
+  deprecated for mex-backend, use `MEX_BACKEND_LDAP_URL` and
+  `MEX_BACKEND_LDAP_SEARCH_BASE` instead. Until they are removed, they are still read
+  from the environment and `.env` files as a fallback, with a `FutureWarning`. When
+  both the old and the new name are set, the new one wins
 
 ### Removed
 
 ### Fixed
+
+- `ExtractedPerson.fullName` for LDAP persons without a `displayName` no longer
+  contains the list repr of their given names (`"Sample, ['Sam']"`), but the given
+  names joined by spaces (`"Sample, Sam"`)
 
 ### Security
 

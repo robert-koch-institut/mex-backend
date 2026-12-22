@@ -78,8 +78,8 @@ jobs:
         env:
           MEX_GRAPH_URL: neo4j://localhost:7687
           MEX_BACKEND_VALKEY_URL: valkey://localhost:6379
-          MEX_LDAP_URL: ldap://cn=admin,dc=ldapmock,dc=local:adminpass@localhost:636
-          MEX_LDAP_SEARCH_BASE: dc=ldapmock,dc=local
+          MEX_BACKEND_LDAP_URL: ldap://cn=admin,dc=ldapmock,dc=local:adminpass@localhost:636
+          MEX_BACKEND_LDAP_SEARCH_BASE: dc=ldapmock,dc=local
         run: make test
 
       - name: Show container logs
