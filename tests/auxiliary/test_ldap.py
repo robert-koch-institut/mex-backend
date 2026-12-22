@@ -23,11 +23,17 @@ def test_search_persons_or_contact_points_in_ldap(
 ) -> None:
     response = client_with_api_key_read_permission.get("/v0/ldap", params={"q": "*"})
     rki_organization = cached_organization(RKI_WIKIDATA_ID)
+    ldap_primary_source = cached_primary_source(LDAP_PRIMARY_SOURCE_NAME)
+    unit_fg99 = next(
+        unit
+        for unit in cached_organizational_units()
+        if unit.identifierInPrimarySource == "fg99"
+    )
     assert response.status_code == status.HTTP_200_OK, response.text
     response_json = response.json()
     assert response_json["total"] == 5
     assert {
-        "hadPrimarySource": "ebs5siX85RkdrhBRlsYgRP",
+        "hadPrimarySource": ldap_primary_source.stableTargetId,
         "identifierInPrimarySource": "00000000-0000-4000-8000-000000000141",
         "affiliation": [rki_organization.stableTargetId],
         "email": ["MoritzM@ldapmock.local"],
@@ -35,11 +41,11 @@ def test_search_persons_or_contact_points_in_ldap(
         "fullName": ["Moritz Mueller"],
         "givenName": ["Moritz"],
         "isniId": [],
-        "memberOf": ["cjna2jitPngp6yIV63cdi9"],
+        "memberOf": [unit_fg99.stableTargetId],
         "orcidId": [],
         "$type": "ExtractedPerson",
-        "identifier": "c6OEuSCqKQYzHNHPC96hEF",
-        "stableTargetId": "e9KbtvmWDHuiNRgo3KhiBv",
+        "identifier": Joker(),
+        "stableTargetId": Joker(),
     } in response_json["items"]
 
 
@@ -106,8 +112,8 @@ def test_search_persons_in_ldap(
         "memberOf": [unit_fg99.stableTargetId],
         "orcidId": [],
         "$type": "ExtractedPerson",
-        "identifier": "c6OEuSCqKQYzHNHPC96hEF",
-        "stableTargetId": "e9KbtvmWDHuiNRgo3KhiBv",
+        "identifier": Joker(),
+        "stableTargetId": Joker(),
     } in response_json["items"]
 
 

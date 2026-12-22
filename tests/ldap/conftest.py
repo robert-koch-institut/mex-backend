@@ -1,5 +1,4 @@
 import json
-import os
 from fnmatch import fnmatchcase
 from typing import TYPE_CHECKING
 from unittest.mock import MagicMock
@@ -14,7 +13,6 @@ from pytest import MonkeyPatch
 from mex.backend.ldap.connector import LDAPConnector
 from mex.backend.ldap.models import LDAPActor, LDAPFunctionalAccount, LDAPPerson
 from mex.backend.settings import BackendSettings
-from mex.common.exceptions import MExError
 from mex.common.models import PaginatedItemsContainer
 from mex.common.transform import MExEncoder, normalize
 
@@ -152,7 +150,19 @@ def ldap_mock_attribute_searcher(
     return mock_search
 
 
-@pytest.fixture(params=["ldap_patched_connector", "ldap_mock_server"])
+@pytest.fixture
+def ldap_server(monkeypatch: MonkeyPatch) -> None:
+    """Allow connecting to the LDAP mock server, which has to be running."""
+    # the mock server uses a self-signed certificate
+    monkeypatch.setattr(BackendSettings.get(), "verify_session", False)
+
+
+@pytest.fixture(
+    params=[
+        "ldap_patched_connector",
+        pytest.param("ldap_mock_server", marks=pytest.mark.integration),
+    ]
+)
 def mocked_ldap(request: pytest.FixtureRequest, monkeypatch: MonkeyPatch) -> None:
     if request.param == "ldap_patched_connector":
         monkeypatch.setattr(
@@ -179,32 +189,4 @@ def mocked_ldap(request: pytest.FixtureRequest, monkeypatch: MonkeyPatch) -> Non
             ldap_mock_searcher(test_persons_and_functional_accounts_ldap),
         )
     elif request.param == "ldap_mock_server":
-        if not {"MEX_BACKEND_LDAP_SEARCH_BASE", "MEX_LDAP_SEARCH_BASE"} & set(
-            os.environ
-        ):
-            pytest.skip("LDAP mock server not configured")
-        else:
-            # the mock server uses a self-signed certificate, so disable TLS
-            # verification to allow connecting to it during testing
-            monkeypatch.setattr(BackendSettings.get(), "verify_session", False)
-
-
-@pytest.fixture
-def ldap_server(monkeypatch: MonkeyPatch) -> None:
-    """Connect to the LDAP mock server or skip the test if it is unavailable."""
-    # the mock server uses a self-signed certificate: with TLS verification enabled,
-    # a reachable server would look unavailable and the test would be skipped
-    monkeypatch.setattr(BackendSettings.get(), "verify_session", False)
-    try:
-        LDAPConnector.get()
-    except MExError:
-        pytest.skip("LDAP unavailable")
-
-
-@pytest.fixture(autouse=True)
-def skip_ldap_integration_tests_on_connection_error(
-    is_integration_test: bool,  # noqa: FBT001
-    request: pytest.FixtureRequest,
-) -> None:
-    if is_integration_test:
         request.getfixturevalue("ldap_server")

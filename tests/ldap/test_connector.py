@@ -494,6 +494,7 @@ def test_setup_connection_does_not_follow_referrals(monkeypatch: MonkeyPatch) ->
     assert calls == [set_option, bind]
 
 
+@pytest.mark.usefixtures("ldap_server")
 @pytest.mark.integration
 def test_connection_does_not_follow_referrals_integration() -> None:
     connection = LDAPConnector.get()._connection
@@ -537,6 +538,7 @@ def spy_on_searches(connector: LDAPConnector, monkeypatch: MonkeyPatch) -> Magic
         pytest.param(LDAP_PAGE_SIZE, 1, id="default-page-size"),
     ],
 )
+@pytest.mark.usefixtures("ldap_server")
 @pytest.mark.integration
 def test_server_side_paging_integration(
     monkeypatch: MonkeyPatch, page_size: int, expected_requests: int
@@ -563,6 +565,7 @@ def test_server_side_paging_integration(
         pytest.param(LDAPConnector.get_persons_or_functional_accounts, 5, id="any"),
     ],
 )
+@pytest.mark.usefixtures("ldap_server")
 @pytest.mark.integration
 def test_client_side_paging_integration(
     monkeypatch: MonkeyPatch,
@@ -591,6 +594,7 @@ def test_client_side_paging_integration(
     search.assert_not_called()
 
 
+@pytest.mark.usefixtures("ldap_server")
 @pytest.mark.integration
 def test_reconnect_integration(monkeypatch: MonkeyPatch) -> None:
     connector = LDAPConnector.get()
