@@ -160,7 +160,9 @@ def ldap_server(monkeypatch: MonkeyPatch) -> None:
 @pytest.fixture(
     params=[
         "ldap_patched_connector",
-        pytest.param("ldap_mock_server", marks=pytest.mark.integration),
+        pytest.param(
+            "ldap_mock_server", marks=[pytest.mark.integration, pytest.mark.ldap]
+        ),
     ]
 )
 def mocked_ldap(request: pytest.FixtureRequest, monkeypatch: MonkeyPatch) -> None:

@@ -87,6 +87,7 @@ addopts = [
 ]
 markers = [
     "integration: mark a test as integration test",
+    "ldap: mark an integration test that needs a running LDAP server",
 ]
 
 [tool.ruff]

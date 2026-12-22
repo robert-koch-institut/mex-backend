@@ -410,6 +410,7 @@ def test_search_in_ldap_documents_both_lookups() -> None:
 )
 @pytest.mark.usefixtures("ldap_server", "mocked_wikidata")
 @pytest.mark.integration
+@pytest.mark.ldap
 def test_search_in_ldap_paging_integration(
     client_with_api_key_read_permission: TestClient,
     monkeypatch: MonkeyPatch,
