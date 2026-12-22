@@ -148,6 +148,19 @@ def test_is_ldap_authenticated_bind_error() -> None:
             assert "LDAP bind failed." in error.value.detail
 
 
+def test_is_ldap_authenticated_rejects_empty_password() -> None:
+    # binding with a user name but no password is an "unauthenticated bind", which
+    # servers may answer with success without checking anything (RFC 4513, 5.1.2)
+    with patch("mex.backend.security.ldap.initialize") as mock_initialize:
+        with pytest.raises(HTTPException) as error:
+            is_ldap_authenticated(
+                credentials=HTTPBasicCredentials(username="ldap_user", password="")
+            )
+        assert error.value.status_code == 401
+        assert "LDAP bind failed." in error.value.detail
+        mock_initialize.assert_not_called()
+
+
 def test_is_ldap_authenticated_server_not_available() -> None:
     with patch("mex.backend.security.BackendSettings.get") as mock_settings:
         mock_settings.return_value.backend_ldap_url.get_secret_value.return_value = (

@@ -76,6 +76,15 @@ def is_ldap_authenticated(
     Returns:
         username
     """
+    if not credentials.password:
+        # an LDAP bind without a password is an "unauthenticated bind", which servers
+        # may answer with success without checking anything (RFC 4513, section 5.1.2)
+        logger.error("LDAP bind error: empty password")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="LDAP bind failed.",
+            headers=({"WWW-Authenticate": "Basic"}),
+        )
     settings = BackendSettings.get()
     url = urlsplit(settings.backend_ldap_url.get_secret_value())
     host = str(url.hostname)
