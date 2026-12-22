@@ -14,6 +14,7 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Changes
 
+- pin mex-model at 5.2
 - copy `LDAPConnector` from `mex-common` (`mex.common.ldap.connector`) into this repo
   (`mex.backend.ldap.connector`), along with the `ldap3` dependency, so the later
   `ldap3` -> `python-ldap` swap only ever touches `mex-backend`. All routes using the
