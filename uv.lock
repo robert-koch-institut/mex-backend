@@ -806,9 +806,9 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "backoff", specifier = ">=2,<3" },
-    { name = "fastapi", specifier = ">=0.165" },
+    { name = "fastapi", specifier = ">=0.168" },
     { name = "jinja2", specifier = ">=3,<4" },
-    { name = "mex-common", specifier = ">=4" },
+    { name = "mex-common", specifier = ">=4,<5" },
     { name = "mex-model", specifier = ">=5.2,<5.3" },
     { name = "neo4j", specifier = ">=6.4,<7" },
     { name = "packaging", specifier = ">=26,<27" },
