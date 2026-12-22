@@ -11,7 +11,7 @@ from requests import Response
 from mex.common.orcid.connector import OrcidConnector
 from mex.common.orcid.models import OrcidRecord, OrcidSearchResponse
 from mex.common.wikidata.connector import WikidataAPIConnector
-from tests.ldap.conftest import mocked_ldap  # noqa: F401
+from tests.ldap.conftest import ldap_server, mocked_ldap  # noqa: F401
 
 TEST_DATA_DIR = Path(__file__).parent / "test_data"
 

@@ -14,6 +14,7 @@ from mex.common.testing import Joker
 
 if TYPE_CHECKING:
     from fastapi.testclient import TestClient
+    from pytest import MonkeyPatch
 
 
 @pytest.mark.usefixtures("mocked_ldap", "mocked_wikidata")
@@ -384,3 +385,43 @@ def test_search_in_ldap_documents_both_lookups() -> None:
         "LDAPFunctionalAccountLookup",
         "LDAPPersonLookup",
     ]
+
+
+@pytest.mark.parametrize(
+    ("entity_type", "expected_emails"),
+    [
+        pytest.param(
+            "ExtractedPerson",
+            ["MaxM@ldapmock.local", "MoritzE@ldapmock.local", "MoritzM@ldapmock.local"],
+            id="persons",
+        ),
+        pytest.param(
+            "ExtractedContactPoint",
+            ["help@account.test", "info@mail.provider"],
+            id="contact-points",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("ldap_server", "mocked_wikidata")
+@pytest.mark.integration
+def test_search_in_ldap_paging_integration(
+    client_with_api_key_read_permission: TestClient,
+    monkeypatch: MonkeyPatch,
+    entity_type: str,
+    expected_emails: list[str],
+) -> None:
+    # force the connector to page through the results of the LDAP server, too
+    monkeypatch.setattr("mex.backend.ldap.connector.LDAP_PAGE_SIZE", 1)
+    emails: list[str] = []
+    for skip in range(len(expected_emails) + 1):
+        response = client_with_api_key_read_permission.post(
+            "/v0/ldap/_search",
+            json={"entityType": [entity_type], "skip": skip, "limit": 1},
+        )
+        assert response.status_code == status.HTTP_200_OK, response.text
+        page = response.json()
+        assert page["total"] == len(expected_emails)
+        # only the page past the last result is empty
+        assert len(page["items"]) == (1 if skip < len(expected_emails) else 0)
+        emails.extend(email for item in page["items"] for email in item["email"])
+    assert sorted(emails) == expected_emails
