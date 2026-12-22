@@ -11,6 +11,7 @@ from pydantic import SecretStr
 from pytest import MonkeyPatch
 
 from mex.backend.ldap.connector import (
+    LDAP_FETCH_CACHE_TTL_SECONDS,
     LDAP_PAGE_SIZE,
     LDAPConnector,
     _decode_attributes,
@@ -393,6 +394,24 @@ def test_fetch_caches_results_per_filter(monkeypatch: MonkeyPatch) -> None:
         "(uid=*)",
         "(uid=a)",
     ]
+
+
+def test_fetch_cache_expires(monkeypatch: MonkeyPatch) -> None:
+    now = 1000.0
+    monkeypatch.setattr("mex.backend.ldap.connector.monotonic", lambda: now)
+    connection = FakePagedConnection(["a"])
+    connector = connect_to(monkeypatch, connection)
+    assert connector._fetch("(uid=*)", limit=10).total == 1
+
+    # changes on the server stay invisible until the cached result expires
+    connection.pages = (["a", "b"],)
+    now += LDAP_FETCH_CACHE_TTL_SECONDS - 1
+    assert connector._fetch("(uid=*)", limit=10).total == 1
+    assert len(connection.requests) == 1
+
+    now += 1
+    assert connector._fetch("(uid=*)", limit=10).total == 2
+    assert len(connection.requests) == 2
 
 
 def test_fetch_does_not_cache_errors(monkeypatch: MonkeyPatch) -> None:

@@ -1,11 +1,12 @@
 import re
 import uuid
-from functools import lru_cache
+from time import monotonic
 from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlsplit
 
 import backoff
 import ldap
+from cachetools.func import ttl_cache
 from ldap.controls import SimplePagedResultsControl
 
 if TYPE_CHECKING:
@@ -32,6 +33,9 @@ from mex.common.logging import logger
 from mex.common.models.base.container import PaginatedItemsContainer
 
 LDAP_FETCH_CACHE_SIZE = 5000
+# long enough to page through a result or to repeat lookups within an ETL run, short
+# enough for changes in LDAP to show up without restarting the backend
+LDAP_FETCH_CACHE_TTL_SECONDS = 15 * 60
 LDAP_PAGE_SIZE = 1000
 
 
@@ -70,7 +74,11 @@ class LDAPConnector(BaseConnector):
         settings = BackendSettings.get()
         self._search_base = settings.backend_ldap_search_base
         self._connection = self._setup_connection()
-        self._cached_fetch_all = lru_cache(LDAP_FETCH_CACHE_SIZE)(self._fetch_all)
+        self._cached_fetch_all = ttl_cache(
+            maxsize=LDAP_FETCH_CACHE_SIZE,
+            ttl=LDAP_FETCH_CACHE_TTL_SECONDS,
+            timer=monotonic,
+        )(self._fetch_all)
 
     def _setup_connection(self) -> LDAPObject:
         """Set up a new LDAP connection.

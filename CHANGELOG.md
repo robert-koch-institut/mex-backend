@@ -35,6 +35,8 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   `libldap-dev`/`libsasl2-dev` (build) and `libldap2`/`libsasl2-2` (runtime) system
   packages; `python-ldap` pulls an unofficial prebuilt wheel on Windows (see
   `pyproject.toml`'s `[tool.uv.sources]`, pending an upstream `cp315` build)
+- `mex.backend.ldap.connector.LDAPConnector` caches search results for 15 minutes
+  instead of until the backend restarts, so changes in LDAP become visible
 
 ### Deprecated
 
