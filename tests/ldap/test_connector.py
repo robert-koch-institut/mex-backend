@@ -462,7 +462,12 @@ def test_setup_connection_tls_options(
 
     LDAPConnector.get()
 
-    assert connection.set_option.call_args_list == [
+    tls_calls = [
+        option_call
+        for option_call in connection.set_option.call_args_list
+        if option_call != call(ldap.OPT_REFERRALS, ldap.OPT_OFF)
+    ]
+    assert tls_calls == [
         *(
             call(option, value.format(tmp_path=tmp_path))
             if isinstance(value, str)
@@ -472,6 +477,27 @@ def test_setup_connection_tls_options(
         # has to come last, otherwise libldap ignores the options before it
         call(ldap.OPT_X_TLS_NEWCTX, 0),
     ]
+
+
+def test_setup_connection_does_not_follow_referrals(monkeypatch: MonkeyPatch) -> None:
+    connection = MagicMock()
+    monkeypatch.setattr(
+        BackendSettings.get(), "backend_ldap_url", SecretStr("ldap://user:pw@ldap:636")
+    )
+    monkeypatch.setattr(ldap, "initialize", MagicMock(return_value=connection))
+
+    LDAPConnector.get()
+
+    set_option = call.set_option(ldap.OPT_REFERRALS, ldap.OPT_OFF)
+    bind = call.simple_bind_s("user", "pw")
+    calls = [c for c in connection.mock_calls if c in (set_option, bind)]
+    assert calls == [set_option, bind]
+
+
+@pytest.mark.integration
+def test_connection_does_not_follow_referrals_integration() -> None:
+    connection = LDAPConnector.get()._connection
+    assert connection.get_option(ldap.OPT_REFERRALS) == ldap.OPT_OFF
 
 
 def test_setup_connection_bind_error(monkeypatch: MonkeyPatch) -> None:

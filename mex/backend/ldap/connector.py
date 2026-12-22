@@ -94,6 +94,8 @@ class LDAPConnector(BaseConnector):
         host = str(url.hostname)
         port = int(url.port) if url.port else 636
         connection = ldap.initialize(f"ldaps://{host}:{port}")
+        # libldap would follow referrals to other servers by itself, but anonymously
+        connection.set_option(ldap.OPT_REFERRALS, ldap.OPT_OFF)
         if isinstance(settings.verify_session, bool):
             connection.set_option(
                 ldap.OPT_X_TLS_REQUIRE_CERT,
