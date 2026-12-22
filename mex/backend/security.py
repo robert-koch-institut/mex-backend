@@ -76,15 +76,16 @@ def is_ldap_authenticated(
     Returns:
         username
     """
+    unauthorized = HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="LDAP bind failed.",
+        headers={"WWW-Authenticate": "Basic"},
+    )
     if not credentials.password:
         # an LDAP bind without a password is an "unauthenticated bind", which servers
         # may answer with success without checking anything (RFC 4513, section 5.1.2)
         logger.error("LDAP bind error: empty password")
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="LDAP bind failed.",
-            headers=({"WWW-Authenticate": "Basic"}),
-        )
+        raise unauthorized
     settings = BackendSettings.get()
     url = urlsplit(settings.backend_ldap_url.get_secret_value())
     host = str(url.hostname)
@@ -95,11 +96,7 @@ def is_ldap_authenticated(
         connection.simple_bind_s(f"{username}@rki.local", credentials.password)
     except ldap.INVALID_CREDENTIALS as e:
         logger.error(f"LDAP bind error: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="LDAP bind failed.",
-            headers=({"WWW-Authenticate": "Basic"}),
-        ) from e
+        raise unauthorized from e
     except ldap.LDAPError as e:
         logger.error(f"LDAP server not available: {e}")
         raise HTTPException(

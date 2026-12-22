@@ -96,18 +96,14 @@ class LDAPConnector(BaseConnector):
         connection = ldap.initialize(f"ldaps://{host}:{port}")
         # libldap would follow referrals to other servers by itself, but anonymously
         connection.set_option(ldap.OPT_REFERRALS, ldap.OPT_OFF)
-        if isinstance(settings.verify_session, bool):
-            connection.set_option(
-                ldap.OPT_X_TLS_REQUIRE_CERT,
-                ldap.OPT_X_TLS_DEMAND
-                if settings.verify_session
-                else ldap.OPT_X_TLS_NEVER,
-            )
-        else:
+        if not isinstance(settings.verify_session, bool):
             connection.set_option(
                 ldap.OPT_X_TLS_CACERTFILE, str(settings.verify_session)
             )
-            connection.set_option(ldap.OPT_X_TLS_REQUIRE_CERT, ldap.OPT_X_TLS_DEMAND)
+        connection.set_option(
+            ldap.OPT_X_TLS_REQUIRE_CERT,
+            ldap.OPT_X_TLS_DEMAND if settings.verify_session else ldap.OPT_X_TLS_NEVER,
+        )
         # commits the OPT_X_TLS_* options set above, see docstring note
         connection.set_option(ldap.OPT_X_TLS_NEWCTX, 0)
         try:
@@ -134,7 +130,10 @@ class LDAPConnector(BaseConnector):
         self._connection = connection
 
     @backoff.on_exception(
-        wait_gen=backoff.fibo,
+        # `on_backoff` already reconnects, so there is nothing left to wait for
+        wait_gen=backoff.constant,
+        interval=0,
+        jitter=None,
         exception=(ldap.SERVER_DOWN,),
         max_tries=2,
         logger=logger,
@@ -161,19 +160,20 @@ class LDAPConnector(BaseConnector):
                 msgid
             )
             items.extend(
-                {"attributes": _decode_attributes(attrs)}
+                _decode_attributes(attrs)
                 for dn, attrs in res_data
-                if dn is not None
+                if dn is not None and attrs
             )
-            controls = [
-                control
-                for control in res_controls
-                if control.controlType == SimplePagedResultsControl.controlType
-            ]
-            if not controls or not controls[0].cookie:
-                break
-            page_control.cookie = controls[0].cookie
-        return items
+            page_control.cookie = next(
+                (
+                    control.cookie
+                    for control in res_controls
+                    if control.controlType == SimplePagedResultsControl.controlType
+                ),
+                b"",
+            )
+            if not page_control.cookie:
+                return items
 
     def _fetch(
         self, search_filter: str, limit: int, offset: int = 0
@@ -192,15 +192,11 @@ class LDAPConnector(BaseConnector):
             msg = f"offset (value: {offset}) and limit (value:{limit}) must be >= 0"
             raise ValueError(msg)
 
-        # iterate twice to ensure valid item total
-        response = self._cached_fetch_all(search_filter)
-        valid_items = [
-            attributes for item in response if (attributes := item.get("attributes"))
-        ]
+        items = self._cached_fetch_all(search_filter)
         # an offset at or past the total returns an empty page with the correct total,
         # just like the graph-backed search endpoints do
         return LDAPFetchResult(
-            total=len(valid_items), raw_items=valid_items[offset : offset + limit]
+            total=len(items), raw_items=items[offset : offset + limit]
         )
 
     @staticmethod

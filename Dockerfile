@@ -9,13 +9,13 @@ ENV PIP_NO_INPUT=on
 ENV PIP_PREFER_BINARY=on
 ENV PIP_PROGRESS_BAR=off
 
-COPY . .
-
 # python-ldap has no prebuilt Linux wheel, so pip/uv build it from source here;
 # it needs ldap.h (libldap-dev) and sasl/sasl.h (libsasl2-dev) to compile.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libldap-dev libsasl2-dev \
     && rm -rf /var/lib/apt/lists/*
+
+COPY . .
 
 RUN pip install --no-cache-dir -r requirements.txt
 RUN uv export --no-dev --no-editable | uv pip install --system --no-deps -r -

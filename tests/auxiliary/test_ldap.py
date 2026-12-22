@@ -16,6 +16,17 @@ if TYPE_CHECKING:
     from fastapi.testclient import TestClient
     from pytest import MonkeyPatch
 
+    from mex.common.models import ExtractedOrganizationalUnit
+
+
+def get_unit(identifier_in_primary_source: str) -> ExtractedOrganizationalUnit:
+    """Get an organizational unit by its identifier in the primary source."""
+    return next(
+        unit
+        for unit in cached_organizational_units()
+        if unit.identifierInPrimarySource == identifier_in_primary_source
+    )
+
 
 @pytest.mark.usefixtures("mocked_ldap", "mocked_wikidata")
 def test_search_persons_or_contact_points_in_ldap(
@@ -24,11 +35,7 @@ def test_search_persons_or_contact_points_in_ldap(
     response = client_with_api_key_read_permission.get("/v0/ldap", params={"q": "*"})
     rki_organization = cached_organization(RKI_WIKIDATA_ID)
     ldap_primary_source = cached_primary_source(LDAP_PRIMARY_SOURCE_NAME)
-    unit_fg99 = next(
-        unit
-        for unit in cached_organizational_units()
-        if unit.identifierInPrimarySource == "fg99"
-    )
+    unit_fg99 = get_unit("fg99")
     assert response.status_code == status.HTTP_200_OK, response.text
     response_json = response.json()
     assert response_json["total"] == 5
@@ -91,11 +98,7 @@ def test_search_persons_in_ldap(
     )
     rki_organization = cached_organization(RKI_WIKIDATA_ID)
     ldap_primary_source = cached_primary_source(LDAP_PRIMARY_SOURCE_NAME)
-    unit_fg99 = next(
-        unit
-        for unit in cached_organizational_units()
-        if unit.identifierInPrimarySource == "fg99"
-    )
+    unit_fg99 = get_unit("fg99")
     assert response.status_code == status.HTTP_200_OK, response.text
     response_json = response.json()
     assert response_json["total"] == 3

@@ -26,7 +26,6 @@ from tests.ldap.conftest import test_accounts_ldap, test_persons_ldap
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
 MAX_MUELLER = test_persons_ldap[0].model_dump(exclude_defaults=True)
 HELP_ACCOUNT = test_accounts_ldap[0].model_dump(exclude_defaults=True)
@@ -156,55 +155,12 @@ def test_get_functional_account() -> None:
         connector.get_functional_account(mail="does-not-exist@rki.de")
 
 
-def test_fetch_backoff_reconnect(monkeypatch: MonkeyPatch) -> None:
-    # first connection raises ldap error
-    first_connection = MagicMock(name="conn1")
-    first_connection.search_ext = MagicMock(
-        side_effect=ldap.SERVER_DOWN("Simulated error")
-    )
-    # second connection returns valid content
-    second_connection: MagicMock = MagicMock(name="conn2")
-    second_connection.search_ext = MagicMock(return_value="msgid")
-    second_connection.result3 = MagicMock(
-        return_value=(
-            None,
-            [
-                (
-                    "sAMAccountName=foo",
-                    {
-                        "sAMAccountName": [b"foo"],
-                        "objectGUID": [b"00000000-0000-4000-8000-000000000000"],
-                        "ou": [b"Funktion"],
-                    },
-                )
-            ],
-            None,
-            [],
-        )
-    )
-
-    monkeypatch.setattr(
-        LDAPConnector,
-        "_setup_connection",
-        MagicMock(side_effect=[first_connection, second_connection]),
-    )
-    connector = LDAPConnector.get()
-    assert connector._connection is first_connection
-    result = connector._fetch("(objectCategory=Person)", 1)
-    assert result.raw_items[0] == {
-        "sAMAccountName": ["foo"],
-        "objectGUID": ["00000000-0000-4000-8000-000000000000"],
-        "ou": ["Funktion"],
-    }
-    assert connector._connection is second_connection
-
-
 def test_pagination(monkeypatch: MonkeyPatch) -> None:
     monkeypatch.setattr(LDAPConnector, "_setup_connection", lambda _: None)
     monkeypatch.setattr(
         LDAPConnector,
         "_fetch_all",
-        lambda _, __: [{"attributes": {"employeeID": x + 1}} for x in range(1022)],
+        lambda _, __: [{"employeeID": x + 1} for x in range(1022)],
     )
 
     connector = LDAPConnector.get()
@@ -278,9 +234,9 @@ class FakePagedConnection:
 
 
 def connect_to(
-    monkeypatch: MonkeyPatch, *connections: FakePagedConnection
+    monkeypatch: MonkeyPatch, *connections: FakePagedConnection | MagicMock | MExError
 ) -> LDAPConnector:
-    """Get a connector that uses the given connections, one per (re-)connect."""
+    """Get a connector that gets one of the given results per (re-)connect."""
     monkeypatch.setattr(
         LDAPConnector, "_setup_connection", MagicMock(side_effect=connections)
     )
@@ -350,22 +306,17 @@ def test_fetch_restarts_paging_after_reconnect(monkeypatch: MonkeyPatch) -> None
     assert account_names(result.raw_items) == ["a", "b", "c"]
     assert [cookie for _, _, cookie in second_connection.requests] == [b"", b"1"]
     first_connection.unbind_s.assert_called_once_with()
+    assert connector._connection is second_connection
 
 
 def test_fetch_recovers_from_failed_reconnect(monkeypatch: MonkeyPatch) -> None:
     lost_connection = FakePagedConnection(ldap.SERVER_DOWN("lost"))
-    monkeypatch.setattr(
-        LDAPConnector,
-        "_setup_connection",
-        MagicMock(
-            side_effect=[
-                lost_connection,
-                MExError("still down"),
-                FakePagedConnection(["a"]),
-            ]
-        ),
+    connector = connect_to(
+        monkeypatch,
+        lost_connection,
+        MExError("still down"),
+        FakePagedConnection(["a"]),
     )
-    connector = LDAPConnector.get()
 
     # the server is still unavailable when the connector tries to reconnect
     with pytest.raises(MExError, match="still down"):
@@ -426,7 +377,7 @@ def test_fetch_does_not_cache_errors(monkeypatch: MonkeyPatch) -> None:
 
 
 @pytest.mark.parametrize(
-    ("verify_session", "expected_options"),
+    ("verify_session", "tls_options"),
     [
         pytest.param(
             True,
@@ -439,67 +390,37 @@ def test_fetch_does_not_cache_errors(monkeypatch: MonkeyPatch) -> None:
             id="do-not-verify",
         ),
         pytest.param(
-            "ca.pem",
+            "/ca.pem",
             [
-                (ldap.OPT_X_TLS_CACERTFILE, "{tmp_path}/ca.pem"),
+                (ldap.OPT_X_TLS_CACERTFILE, "/ca.pem"),
                 (ldap.OPT_X_TLS_REQUIRE_CERT, ldap.OPT_X_TLS_DEMAND),
             ],
             id="custom-ca",
         ),
     ],
 )
-def test_setup_connection_tls_options(
+def test_setup_connection_options(
     monkeypatch: MonkeyPatch,
-    tmp_path: Path,
     verify_session: bool | str,  # noqa: FBT001
-    expected_options: list[tuple[int, int | str]],
+    tls_options: list[tuple[int, int | str]],
 ) -> None:
     connection = MagicMock()
     monkeypatch.setattr(ldap, "initialize", MagicMock(return_value=connection))
-    if isinstance(verify_session, str):
-        verify_session = str(tmp_path / verify_session)
-    monkeypatch.setattr(BackendSettings.get(), "verify_session", verify_session)
-
-    LDAPConnector.get()
-
-    tls_calls = [
-        option_call
-        for option_call in connection.set_option.call_args_list
-        if option_call != call(ldap.OPT_REFERRALS, ldap.OPT_OFF)
-    ]
-    assert tls_calls == [
-        *(
-            call(option, value.format(tmp_path=tmp_path))
-            if isinstance(value, str)
-            else call(option, value)
-            for option, value in expected_options
-        ),
-        # has to come last, otherwise libldap ignores the options before it
-        call(ldap.OPT_X_TLS_NEWCTX, 0),
-    ]
-
-
-def test_setup_connection_does_not_follow_referrals(monkeypatch: MonkeyPatch) -> None:
-    connection = MagicMock()
+    settings = BackendSettings.get()
+    monkeypatch.setattr(settings, "verify_session", verify_session)
     monkeypatch.setattr(
-        BackendSettings.get(), "backend_ldap_url", SecretStr("ldap://user:pw@ldap:636")
+        settings, "backend_ldap_url", SecretStr("ldap://user:pw@ldap:636")
     )
-    monkeypatch.setattr(ldap, "initialize", MagicMock(return_value=connection))
 
     LDAPConnector.get()
 
-    set_option = call.set_option(ldap.OPT_REFERRALS, ldap.OPT_OFF)
-    bind = call.simple_bind_s("user", "pw")
-    calls = [c for c in connection.mock_calls if c in (set_option, bind)]
-    assert calls == [set_option, bind]
-
-
-@pytest.mark.usefixtures("ldap_server")
-@pytest.mark.integration
-@pytest.mark.ldap
-def test_connection_does_not_follow_referrals_integration() -> None:
-    connection = LDAPConnector.get()._connection
-    assert connection.get_option(ldap.OPT_REFERRALS) == ldap.OPT_OFF
+    assert connection.mock_calls == [
+        call.set_option(ldap.OPT_REFERRALS, ldap.OPT_OFF),
+        *(call.set_option(*option) for option in tls_options),
+        # has to come after the other TLS options, otherwise libldap ignores them
+        call.set_option(ldap.OPT_X_TLS_NEWCTX, 0),
+        call.simple_bind_s("user", "pw"),
+    ]
 
 
 def test_setup_connection_bind_error(monkeypatch: MonkeyPatch) -> None:
