@@ -37,6 +37,7 @@ LDAP_FETCH_CACHE_SIZE = 5000
 # enough for changes in LDAP to show up without restarting the backend
 LDAP_FETCH_CACHE_TTL_SECONDS = 15 * 60
 LDAP_PAGE_SIZE = 1000
+LDAPS_DEFAULT_PORT = 636
 
 
 AD_BINARY_GUID_LENGTH = 16
@@ -66,6 +67,32 @@ def _decode_attributes(attributes: dict[str, list[bytes]]) -> dict[str, list[str
     }
 
 
+def initialize_ldap_connection() -> LDAPObject:
+    """Initialize a connection to the configured LDAP server, without binding.
+
+    Note:
+        `OPT_X_TLS_NEWCTX` must be set after any `OPT_X_TLS_*` options, or
+        libldap silently ignores them (it caches an internal TLS context
+        that only picks up new settings once rebuilt). See the
+        python-ldap FAQ: https://www.python-ldap.org/en/latest/faq.html
+    """
+    settings = BackendSettings.get()
+    url = urlsplit(settings.backend_ldap_url.get_secret_value())
+    port = url.port or LDAPS_DEFAULT_PORT
+    connection = ldap.initialize(f"ldaps://{url.hostname}:{port}")
+    # libldap would follow referrals to other servers by itself, but anonymously
+    connection.set_option(ldap.OPT_REFERRALS, ldap.OPT_OFF)
+    if not isinstance(settings.verify_session, bool):
+        connection.set_option(ldap.OPT_X_TLS_CACERTFILE, str(settings.verify_session))
+    connection.set_option(
+        ldap.OPT_X_TLS_REQUIRE_CERT,
+        ldap.OPT_X_TLS_DEMAND if settings.verify_session else ldap.OPT_X_TLS_NEVER,
+    )
+    # commits the OPT_X_TLS_* options set above, see docstring note
+    connection.set_option(ldap.OPT_X_TLS_NEWCTX, 0)
+    return connection
+
+
 class LDAPConnector(BaseConnector):
     """Connector class to handle credentials and querying of LDAP."""
 
@@ -81,36 +108,16 @@ class LDAPConnector(BaseConnector):
         )(self._fetch_all)
 
     def _setup_connection(self) -> LDAPObject:
-        """Set up a new LDAP connection.
-
-        Note:
-            `OPT_X_TLS_NEWCTX` must be set after any `OPT_X_TLS_*` options, or
-            libldap silently ignores them (it caches an internal TLS context
-            that only picks up new settings once rebuilt). See the
-            python-ldap FAQ: https://www.python-ldap.org/en/latest/faq.html
-        """
+        """Set up a new LDAP connection."""
         settings = BackendSettings.get()
         url = urlsplit(settings.backend_ldap_url.get_secret_value())
-        host = str(url.hostname)
-        port = int(url.port) if url.port else 636
-        connection = ldap.initialize(f"ldaps://{host}:{port}")
-        # libldap would follow referrals to other servers by itself, but anonymously
-        connection.set_option(ldap.OPT_REFERRALS, ldap.OPT_OFF)
-        if not isinstance(settings.verify_session, bool):
-            connection.set_option(
-                ldap.OPT_X_TLS_CACERTFILE, str(settings.verify_session)
-            )
-        connection.set_option(
-            ldap.OPT_X_TLS_REQUIRE_CERT,
-            ldap.OPT_X_TLS_DEMAND if settings.verify_session else ldap.OPT_X_TLS_NEVER,
-        )
-        # commits the OPT_X_TLS_* options set above, see docstring note
-        connection.set_option(ldap.OPT_X_TLS_NEWCTX, 0)
+        connection = initialize_ldap_connection()
         try:
             connection.simple_bind_s(url.username, url.password)
         except ldap.LDAPError as error:
             connection.unbind_s()
-            msg = f"LDAP service not available at url: {host}:{port}"
+            port = url.port or LDAPS_DEFAULT_PORT
+            msg = f"LDAP service not available at url: {url.hostname}:{port}"
             raise MExError(msg) from error
         return connection
 

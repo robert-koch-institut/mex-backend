@@ -34,6 +34,8 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   `pyproject.toml`'s `[tool.uv.sources]`)
 - `mex.backend.ldap.connector.LDAPConnector` caches search results for 15 minutes
   instead of until the backend restarts, so changes in LDAP become visible
+- the LDAP login verifies the server's TLS certificate according to `MEX_VERIFY_SESSION`,
+  like the LDAP search already does. Before, it did not verify the certificate at all
 
 ### Deprecated
 

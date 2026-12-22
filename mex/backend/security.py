@@ -1,11 +1,11 @@
 from typing import Annotated, Final
-from urllib.parse import urlsplit
 
 import ldap
 from fastapi import Depends, HTTPException
 from fastapi.security import APIKeyHeader, HTTPBasic, HTTPBasicCredentials
 from starlette import status
 
+from mex.backend.ldap.connector import initialize_ldap_connection
 from mex.backend.settings import BackendSettings
 from mex.backend.types import APIKey
 from mex.common.logging import logger
@@ -86,12 +86,8 @@ def is_ldap_authenticated(
         # may answer with success without checking anything (RFC 4513, section 5.1.2)
         logger.error("LDAP bind error: empty password")
         raise unauthorized
-    settings = BackendSettings.get()
-    url = urlsplit(settings.backend_ldap_url.get_secret_value())
-    host = str(url.hostname)
-    port = int(url.port) if url.port else 636
     username = ldap.dn.escape_dn_chars(credentials.username.split("@")[0])
-    connection = ldap.initialize(f"ldaps://{host}:{port}")
+    connection = initialize_ldap_connection()
     try:
         connection.simple_bind_s(f"{username}@rki.local", credentials.password)
     except ldap.INVALID_CREDENTIALS as e:

@@ -118,14 +118,10 @@ def test_has_read_access_with_api_key() -> None:
 
 
 def test_is_ldap_authenticated_success() -> None:
-    with patch("mex.backend.security.BackendSettings.get") as mock_settings:
-        mock_settings.return_value.backend_ldap_url.get_secret_value.return_value = (
-            "ldaps://ldap.example.com:636"
+    with patch("mex.backend.security.ldap.initialize"):
+        assert ldap_credentials.username == is_ldap_authenticated(
+            credentials=ldap_credentials
         )
-        with patch("mex.backend.security.ldap.initialize"):
-            assert ldap_credentials.username == is_ldap_authenticated(
-                credentials=ldap_credentials
-            )
 
 
 def test_is_ldap_authenticated_bind_error() -> None:
@@ -133,18 +129,14 @@ def test_is_ldap_authenticated_bind_error() -> None:
         username="ldap_user",
         password="wrong_password",  # noqa: S106
     )
-    with patch("mex.backend.security.BackendSettings.get") as mock_settings:
-        mock_settings.return_value.backend_ldap_url.get_secret_value.return_value = (
-            "ldaps://ldap.example.com:636"
+    with patch("mex.backend.security.ldap.initialize") as mock_initialize:
+        mock_initialize.return_value.simple_bind_s.side_effect = (
+            ldap.INVALID_CREDENTIALS("fail")
         )
-        with patch("mex.backend.security.ldap.initialize") as mock_initialize:
-            mock_initialize.return_value.simple_bind_s.side_effect = (
-                ldap.INVALID_CREDENTIALS("fail")
-            )
-            with pytest.raises(HTTPException) as error:
-                is_ldap_authenticated(credentials=user_wrong_pw)
-            assert error.value.status_code == 401
-            assert "LDAP bind failed." in error.value.detail
+        with pytest.raises(HTTPException) as error:
+            is_ldap_authenticated(credentials=user_wrong_pw)
+        assert error.value.status_code == 401
+        assert "LDAP bind failed." in error.value.detail
 
 
 def test_is_ldap_authenticated_rejects_empty_password() -> None:
@@ -161,15 +153,11 @@ def test_is_ldap_authenticated_rejects_empty_password() -> None:
 
 
 def test_is_ldap_authenticated_server_not_available() -> None:
-    with patch("mex.backend.security.BackendSettings.get") as mock_settings:
-        mock_settings.return_value.backend_ldap_url.get_secret_value.return_value = (
-            "ldaps://ldap.example.com:636"
+    with patch("mex.backend.security.ldap.initialize") as mock_initialize:
+        mock_initialize.return_value.simple_bind_s.side_effect = ldap.SERVER_DOWN(
+            "server down"
         )
-        with patch("mex.backend.security.ldap.initialize") as mock_initialize:
-            mock_initialize.return_value.simple_bind_s.side_effect = ldap.SERVER_DOWN(
-                "server down"
-            )
-            with pytest.raises(HTTPException) as error:
-                is_ldap_authenticated(credentials=ldap_credentials)
-            assert error.value.status_code == 503
-            assert "LDAP server not available." in error.value.detail
+        with pytest.raises(HTTPException) as error:
+            is_ldap_authenticated(credentials=ldap_credentials)
+        assert error.value.status_code == 503
+        assert "LDAP server not available." in error.value.detail

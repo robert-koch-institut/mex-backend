@@ -1,6 +1,12 @@
 from typing import TYPE_CHECKING
 from unittest.mock import MagicMock, patch
 
+import ldap
+import pytest
+from fastapi import HTTPException
+from fastapi.security import HTTPBasicCredentials
+
+from mex.backend.security import is_ldap_authenticated
 from mex.common.models import MergedPerson
 from mex.common.types import MergedPersonIdentifier
 
@@ -51,3 +57,16 @@ def test_get_merged_person_from_login(
         assert result["identifier"] == "bFQoRhcVH5DHUI"
         assert result["email"] == ["person_1@example.com"]
         assert result["fullName"] == ["Bernd, Brot"]
+
+
+@pytest.mark.usefixtures("ldap_server")
+@pytest.mark.integration
+@pytest.mark.ldap
+def test_login_uses_tls_settings_integration() -> None:
+    # logins bind as `user@rki.local`, which only Active Directory supports. The mock
+    # server rejects that name, which proves that the TLS connection was established.
+    with pytest.raises(HTTPException) as error:
+        is_ldap_authenticated(
+            HTTPBasicCredentials(username="MaxM", password="MaxM_password")  # noqa: S106
+        )
+    assert isinstance(error.value.__cause__, ldap.INVALID_DN_SYNTAX)
