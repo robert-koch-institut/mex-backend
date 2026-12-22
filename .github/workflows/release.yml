@@ -114,7 +114,7 @@ jobs:
           context: .
           push: true
           tags: |
-            ${{ env.IMAGE }}:${{ github.sha }}
+            ${{ env.IMAGE }}:${{ steps.commit.outputs.sha }}
           outputs: type=image,oci-mediatypes=true
 
       - name: Build, tag and push dex image
@@ -127,7 +127,7 @@ jobs:
           file: dex.Dockerfile
           push: true
           tags: |
-            ${{ env.IMAGE }}:${{ github.sha }}
+            ${{ env.IMAGE }}:${{ steps.commit.outputs.sha }}
           outputs: type=image,oci-mediatypes=true
 
       - name: Install cosign
