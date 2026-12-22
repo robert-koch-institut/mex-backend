@@ -7,6 +7,7 @@ from uuid import UUID
 import ldap
 import pytest
 from ldap.controls import SimplePagedResultsControl
+from pydantic import SecretStr
 from pytest import MonkeyPatch
 
 from mex.backend.ldap.connector import (
@@ -350,6 +351,30 @@ def test_fetch_restarts_paging_after_reconnect(monkeypatch: MonkeyPatch) -> None
     first_connection.unbind_s.assert_called_once_with()
 
 
+def test_fetch_recovers_from_failed_reconnect(monkeypatch: MonkeyPatch) -> None:
+    lost_connection = FakePagedConnection(ldap.SERVER_DOWN("lost"))
+    monkeypatch.setattr(
+        LDAPConnector,
+        "_setup_connection",
+        MagicMock(
+            side_effect=[
+                lost_connection,
+                MExError("still down"),
+                FakePagedConnection(["a"]),
+            ]
+        ),
+    )
+    connector = LDAPConnector.get()
+
+    # the server is still unavailable when the connector tries to reconnect
+    with pytest.raises(MExError, match="still down"):
+        connector._fetch("(uid=*)", limit=10)
+
+    # once the server is back, the next search connects again
+    assert connector._fetch("(uid=*)", limit=10).total == 1
+    lost_connection.unbind_s.assert_called_once_with()
+
+
 def test_fetch_caches_results_per_filter(monkeypatch: MonkeyPatch) -> None:
     connection = FakePagedConnection(["a", "b", "c"])
     connector = connect_to(monkeypatch, connection)
@@ -522,12 +547,22 @@ def test_client_side_paging_integration(
 
 
 @pytest.mark.integration
-def test_reconnect_integration() -> None:
+def test_reconnect_integration(monkeypatch: MonkeyPatch) -> None:
     connector = LDAPConnector.get()
     lost_connection = connector._connection
     file_descriptor = lost_connection.get_option(ldap.OPT_DESC)
     with socket.fromfd(file_descriptor, socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.shutdown(socket.SHUT_RDWR)
+
+    # the first attempt to reconnect fails, because the server is unavailable
+    with monkeypatch.context() as context:
+        context.setattr(
+            BackendSettings.get(),
+            "backend_ldap_url",
+            SecretStr("ldap://user:pw@localhost:1"),
+        )
+        with pytest.raises(MExError, match="LDAP service not available"):
+            connector.get_persons()
 
     assert connector.get_persons().total == 3
     assert connector._connection is not lost_connection

@@ -114,9 +114,14 @@ class LDAPConnector(BaseConnector):
             self._connection.unbind_s()
 
     def reconnect(self) -> None:
-        """Close current ldap connection and initiate a new one."""
+        """Initiate a new ldap connection and close the current one.
+
+        The current connection is only replaced once the new one is established. If
+        that fails, the next search runs into the lost connection and reconnects again.
+        """
+        connection = self._setup_connection()
         self.close()
-        self._connection = self._setup_connection()
+        self._connection = connection
 
     @backoff.on_exception(
         wait_gen=backoff.fibo,

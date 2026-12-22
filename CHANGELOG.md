@@ -51,6 +51,8 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - `ExtractedPerson.fullName` for LDAP persons without a `displayName` no longer
   contains the list repr of their given names (`"Sample, ['Sam']"`), but the given
   names joined by spaces (`"Sample, Sam"`)
+- `mex.backend.ldap.connector.LDAPConnector` recovers from an outage of the LDAP server
+  by itself, even if its first attempt to reconnect fails
 
 ### Security
 
