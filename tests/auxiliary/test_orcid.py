@@ -9,7 +9,7 @@ if TYPE_CHECKING:
     from fastapi.testclient import TestClient
 
 john_doe_response = {
-    "hadPrimarySource": "Naj2hOJq9FNRkkMWa5Qd0",
+    "hadPrimarySource": "bFQoRhcVH5DHUr",
     "identifierInPrimarySource": "0009-0004-3041-5706",
     "affiliation": [],
     "email": [],
@@ -20,8 +20,8 @@ john_doe_response = {
     "memberOf": [],
     "orcidId": ["https://orcid.org/0009-0004-3041-5706"],
     "$type": "ExtractedPerson",
-    "identifier": "eLFbvlVkwRgGxLnS8RywZ3",
-    "stableTargetId": "ccM55btPUrNtYKSLX8cNQP",
+    "identifier": "bFQoRhcVH5DHUs",
+    "stableTargetId": "bFQoRhcVH5DHUt",
 }
 
 
@@ -51,6 +51,7 @@ john_doe_response = {
     ],
 )
 @pytest.mark.usefixtures("mocked_orcid")
+@pytest.mark.integration
 def test_search_persons_in_orcid_mocked(
     client_with_api_key_read_permission: TestClient,
     search_string: str,
@@ -64,6 +65,7 @@ def test_search_persons_in_orcid_mocked(
 
 
 @pytest.mark.usefixtures("mocked_orcid")
+@pytest.mark.integration
 def test_search_persons_in_orcid_empty(
     client_with_api_key_read_permission: TestClient,
 ) -> None:

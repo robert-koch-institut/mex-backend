@@ -9,6 +9,7 @@ from starlette import status
 from mex.backend.graph import connector as connector_module
 from mex.backend.graph.exceptions import IncompatibleVersionError
 from mex.backend.main import app
+from mex.common.connector import CONNECTOR_STORE
 from tests.conftest import get_graph
 
 if TYPE_CHECKING:
@@ -31,6 +32,7 @@ def test_all_endpoints_require_authorization(entrypoint_app: TestClient) -> None
             assert client_method(path).status_code == status.HTTP_401_UNAUTHORIZED
 
 
+@pytest.mark.integration
 def test_app_startup_fails_on_incompatible_neo4j_version(
     monkeypatch: MonkeyPatch,
 ) -> None:
@@ -41,6 +43,8 @@ def test_app_startup_fails_on_incompatible_neo4j_version(
     `BackendError` exception handler and turned into a 400 response instead of
     failing application startup.
     """
+    # drop the connector created by `isolate_graph_database`, so startup reconnects
+    CONNECTOR_STORE.reset()
     monkeypatch.setattr(connector_module, "MIN_NEO4J_VERSION", Version("9999.1.0"))
     with pytest.raises(IncompatibleVersionError), TestClient(app):
         pass

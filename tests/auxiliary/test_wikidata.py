@@ -8,6 +8,7 @@ if TYPE_CHECKING:
 
 
 @pytest.mark.usefixtures("mocked_wikidata")
+@pytest.mark.integration
 def test_search_organization_in_wikidata_mocked(
     client_with_api_key_read_permission: TestClient,
 ) -> None:
@@ -52,8 +53,8 @@ def test_search_organization_in_wikidata_mocked(
                 "country": [],
                 "geprisId": [],
                 "gndId": [],
-                "hadPrimarySource": "djbNGb5fLgYHFyMh3fZE2g",
-                "identifier": "bfsbcyvNoo2ocmmqXiusmf",
+                "hadPrimarySource": "bFQoRhcVH5DHUr",
+                "identifier": "bFQoRhcVH5DHUs",
                 "identifierInPrimarySource": "Q679041",
                 "isniId": ["https://isni.org/isni/0000000109403744"],
                 "officialName": [
@@ -64,7 +65,7 @@ def test_search_organization_in_wikidata_mocked(
                     {"language": "en", "value": "RKI"},
                     {"language": "de", "value": "RKI"},
                 ],
-                "stableTargetId": "ga6xh6pgMwgq7DC7r6Wjqg",
+                "stableTargetId": "bFQoRhcVH5DHUt",
                 "viafId": [],
                 "wikidataId": ["http://www.wikidata.org/entity/Q679041"],
             }

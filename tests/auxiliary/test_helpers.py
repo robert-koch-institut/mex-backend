@@ -33,6 +33,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable
 
 
+@pytest.mark.integration
 def test_cached_primary_source() -> None:
     result = cached_primary_source(LDAP_PRIMARY_SOURCE_NAME)
     assert isinstance(result, ExtractedPrimarySource)
@@ -63,6 +64,7 @@ def test_cached_primary_source_ingest() -> None:
 
 
 @pytest.mark.usefixtures("mocked_wikidata")
+@pytest.mark.integration
 def test_cached_organization() -> None:
     result = cached_organization(RKI_WIKIDATA_ID)
     assert isinstance(result, ExtractedOrganization)
@@ -84,6 +86,7 @@ def test_cached_organization_not_found(monkeypatch: MonkeyPatch) -> None:
 
 
 @pytest.mark.usefixtures("mocked_wikidata")
+@pytest.mark.integration
 def test_cached_organizational_units() -> None:
     result = cached_organizational_units()
     assert len(result) == 3
@@ -101,7 +104,7 @@ def test_cached_organizational_units() -> None:
     assert ingested.total == 3, get_graph()
 
 
-@pytest.mark.usefixtures("mocked_wikidata")
+@pytest.mark.usefixtures("mocked_graph", "mocked_wikidata")
 def test_cached_organizational_units_child_before_parent(
     monkeypatch: MonkeyPatch,
 ) -> None:
@@ -141,6 +144,7 @@ def test_cached_organizational_units_child_before_parent(
 
 
 @pytest.mark.usefixtures("mocked_wikidata")
+@pytest.mark.integration
 def test_cached_organizational_units_cycle(monkeypatch: MonkeyPatch) -> None:
     units = [
         OrganigramUnit(
@@ -157,6 +161,7 @@ def test_cached_organizational_units_cycle(monkeypatch: MonkeyPatch) -> None:
 
 
 @pytest.mark.usefixtures("mocked_wikidata")
+@pytest.mark.integration
 def test_cached_organizational_units_empty(monkeypatch: MonkeyPatch) -> None:
     monkeypatch.setattr(helpers, "extract_organigram_units", list)
     with pytest.raises(NoResultFoundError):

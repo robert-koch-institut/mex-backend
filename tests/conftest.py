@@ -3,7 +3,7 @@ import logging
 from collections import deque
 from functools import partial
 from itertools import count
-from typing import Any, Literal, TypedDict
+from typing import TYPE_CHECKING, Any, Literal, TypedDict
 from unittest.mock import MagicMock, Mock
 
 import pytest
@@ -12,6 +12,7 @@ from neo4j import Driver, Session, SummaryCounters, Transaction
 from pytest import FixtureRequest, LogCaptureFixture, MonkeyPatch
 
 from mex.artificial.helpers import create_artificial_items_and_rule_sets
+from mex.backend import main as main_module
 from mex.backend.auxiliary.helpers import cached_organization, cached_primary_source
 from mex.backend.cache import get_cache_connector
 from mex.backend.graph.connector import GraphConnector
@@ -47,6 +48,9 @@ from mex.common.types import (
     Theme,
     YearMonthDay,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
 
 pytest_plugins = ("mex.common.testing.plugin",)
 
@@ -274,8 +278,12 @@ def isolate_graph_database(
     is_integration_test: bool,  # noqa: FBT001
     settings: BackendSettings,
     monkeypatch: MonkeyPatch,
-) -> None:
-    """Automatically flush the graph database's data for integration testing.
+) -> Generator[None]:
+    """Flush the graph for integration tests and block access to it for unit tests.
+
+    Unit tests get an unusable graph URL and fail when they try to connect, unless they
+    use the `mocked_graph` fixture. Starting the app does not count as using the graph,
+    so the eager connection in `main.startup_tasks` is skipped for unit tests.
 
     Constraints and indexes are schema, not test data, and `GraphConnector`
     already seeds them exactly once per test session (see `_schema_seeded`).
@@ -289,6 +297,30 @@ def isolate_graph_database(
         connector = GraphConnector.get()
         connector.flush_data()
         connector._seed_data()
+        yield
+        return
+
+    msg = (
+        "unit test tried to connect to the graph database: use the `mocked_graph` "
+        "fixture or mark the test with `@pytest.mark.integration`"
+    )
+    refused_connections: list[str] = []
+
+    def refuse_to_connect(_self: GraphConnector) -> Driver:
+        refused_connections.append(msg)
+        raise RuntimeError(msg)
+
+    monkeypatch.setattr(settings, "graph_url", "neo4j://not-configured")
+    monkeypatch.setattr(GraphConnector, "_init_driver", refuse_to_connect)
+    monkeypatch.setattr(
+        main_module,
+        "startup_tasks",
+        [task for task in main_module.startup_tasks if task != GraphConnector.get],
+    )
+    yield
+    # the app turns errors during requests into 500 responses, so fail here as well
+    if refused_connections:
+        pytest.fail(msg)
 
 
 @pytest.fixture(autouse=True)
