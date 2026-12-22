@@ -12,6 +12,9 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 ### Changes
 
 - pin mex-model at 5.2
+- unit tests get `neo4j://not-configured` as graph URL and fail with a clear error when
+  they connect to the graph without the `mocked_graph` fixture or `integration` marker
+- mark all tests that need a graph database as `integration`
 
 ### Deprecated
 
