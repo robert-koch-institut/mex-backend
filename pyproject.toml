@@ -9,9 +9,9 @@ urls = { Repository = "https://github.com/robert-koch-institut/mex-backend" }
 requires-python = ">=3.15,<3.16"
 dependencies = [
     "backoff>=2,<3",
-    "fastapi>=0.165",
+    "fastapi>=0.168",
     "jinja2>=3,<4",
-    "mex-common>=4",
+    "mex-common>=4,<5",
     "mex-model>=5.2,<5.3",
     "neo4j>=6.4,<7",
     "packaging>=26,<27",
@@ -23,15 +23,20 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "cruft>=2",
     "httpx>=0.28",
     "ipdb>=0.13",
     "mex-artificial>=3",
+    "mex-release>=1",
     "mypy>=1",
+    "pre-commit-uv>=4",
+    "pre-commit>=4",
     "pytest-cov>=7",
     "pytest-random-order>=1",
     "pytest>=9",
     "requests>=2",
     "ruff>=0.17",
+    "sigstore>=4",
     "sphinx>=9",
     "types-ldap3",
     "types-pytz",
@@ -159,6 +164,16 @@ known-first-party = ["mex", "tests"]
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"
+
+[tool.uv]
+environments = [
+    "sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "sys_platform == 'darwin' and platform_machine == 'x86_64'",
+    "sys_platform == 'linux' and platform_machine == 'aarch64'",
+    "sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "sys_platform == 'win32' and platform_machine == 'AMD64'",
+    "sys_platform == 'win32' and platform_machine == 'ARM64'",
+]
 
 [build-system]
 requires = ["hatchling>=1.28.0"]
